@@ -1312,7 +1312,27 @@ pub async fn set_position(app: AppHandle, path: String, position: f64, duration:
     .await
 }
 
-/// Subtitle files next to a video (SRT, WebVTT). Allows them to be read.
+/// Films left partway, for the start screen. Each may then be shown there (its frame) and opened.
+#[tauri::command]
+pub async fn continue_watching(app: AppHandle) -> Result<Vec<crate::movie::ContinueItem>, MediaError> {
+    blocking(&app, move |_, st| {
+        let rows = crate::movie::unfinished(&lock(&st.db))?;
+        let items = crate::movie::continue_list(rows);
+        for i in &items {
+            st.allow.allow_file(PathBuf::from(&i.path));
+        }
+        Ok(items)
+    })
+    .await
+}
+
+/// Takes a film off the start screen: it starts from the beginning next time.
+#[tauri::command]
+pub async fn forget_position(app: AppHandle, path: String) -> Result<(), MediaError> {
+    blocking(&app, move |_, st| lock(&st.db).forget_position(&path)).await
+}
+
+/// A video's subtitle files (SRT, ASS, WebVTT), next to it or in its Subs folder. Allows them to be read.
 #[tauri::command]
 pub async fn find_subtitles(app: AppHandle, path: String) -> Result<Vec<crate::movie::Subtitle>, MediaError> {
     blocking(&app, move |_, st| {
@@ -1326,7 +1346,7 @@ pub async fn find_subtitles(app: AppHandle, path: String) -> Result<Vec<crate::m
     .await
 }
 
-/// A subtitle file as WebVTT (SRT is converted).
+/// A subtitle file as WebVTT (SRT and ASS are converted).
 #[tauri::command]
 pub async fn read_subtitles(app: AppHandle, path: String) -> Result<String, MediaError> {
     blocking(&app, move |_, st| {

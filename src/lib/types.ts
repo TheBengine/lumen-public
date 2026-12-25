@@ -15,6 +15,8 @@ export interface Entry {
   modifiedMs: number;
   /** The thumbnail of this version was cached when the folder was listed. */
   thumb?: boolean;
+  /** Only in the cloud: reading it would download it, so only opening it does (src-tauri/src/cloud.rs). */
+  online?: boolean;
   /** Name order from Rust (name_order.rs): compare as plain strings. */
   sortKey: string;
 }
@@ -72,7 +74,7 @@ export type LaunchTarget =
   | { type: "file"; folder: string; file: string; /** Where a video starts. */ startMs?: number };
 
 export type MediaError =
-  | { kind: "NotFound" | "AccessDenied" | "Unsupported" | "Decode" | "Io" | "InUse"; message: string }
+  | { kind: "NotFound" | "AccessDenied" | "Unsupported" | "Decode" | "Io" | "InUse" | "OnlineOnly"; message: string }
   | { kind: "HeifExtensionMissing" | "RawExtensionMissing" | "DiskFull" };
 
 export interface CacheStatus {

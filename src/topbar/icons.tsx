@@ -11,6 +11,7 @@ export const SortDescIcon = () => <Svg><path d="M8 3v10M4 9l4 4 4-4" /></Svg>;
 export const PlayIcon = () => <Svg><path d="M5 3.25v9.5L12.5 8z" /></Svg>;
 export const AudioIcon = () => <Svg><path d="M6 11.5V3l7-1.5v8.5" /><circle cx="4.5" cy="11.5" r="1.5" /><circle cx="11.5" cy="10" r="1.5" /></Svg>;
 export const BrokenImageIcon = () => <Svg><path d="M2.5 2.5h11v11h-11zM2.5 10.5l3-3 3 3 2-2 3 3M9.5 6h.01" /></Svg>;
+export const CloudIcon = () => <Svg><path d="M4.75 12.5a2.75 2.75 0 0 1-.3-5.48 3.75 3.75 0 0 1 7.2-.27 2.9 2.9 0 0 1-.15 5.75z" /></Svg>;
 export const CheckIcon = () => <Svg><path d="M3.5 8.5l3 3 6-7" /></Svg>;
 export const PauseIcon = () => <Svg><path d="M5 3.5v9M11 3.5v9" /></Svg>;
 export const VolumeIcon = () => <Svg><path d="M2.5 6v4h2.5l3.5 3V3L5 6zM11 5.5a3.5 3.5 0 0 1 0 5" /></Svg>;

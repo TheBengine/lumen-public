@@ -1,6 +1,12 @@
 //! Performance benchmark: `cargo run --release --features bench --bin bench -- [folder]`.
 //! Without a folder it generates 500 mixed images in `%TEMP%\lumen-bench` once and reuses them.
 //! Exit code 1 if any target is missed.
+//!
+//! `bench thumbs <folder> [runs]` times the thumbnails of a folder read from the disk itself (the
+//! files are dropped from Windows' memory first), alone and while background work runs.
+//! `bench copy <from> <to> [pairs] [small,medium,photos,large]` copies files made in a folder of its own under
+//! `<from>` into one under `<to>`, one after the other and several at once in turn; both folders are
+//! removed afterwards. `large` needs 8 GB.
 
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
@@ -12,7 +18,7 @@ use lumen_lib::db::Db;
 use lumen_lib::edit::recipe::{Rect, Recipe};
 use lumen_lib::fileops::jobs::NoJob;
 use lumen_lib::fileops::journal::recycle_one;
-use lumen_lib::fileops::{move_files, rename, ConflictPolicy, Transfer};
+use lumen_lib::fileops::{copy_files, move_files, rename, ConflictPolicy, Transfer};
 use lumen_lib::library::search::SearchQuery;
 use lumen_lib::library::FileStat;
 use lumen_lib::scan::scan_folder;
@@ -214,6 +220,170 @@ fn bench_search() -> Result<bool, String> {
     Ok(report(&format!("search {LIBRARY_ROWS} known files"), took, SEARCH_TARGET))
 }
 
+/// Drops a file from Windows' file cache: opening it unbuffered while nobody else has it open does that.
+fn forget_cached(path: &Path) -> Result<(), String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const NO_BUFFERING: u32 = 0x2000_0000;
+    std::fs::OpenOptions::new().read(true).custom_flags(NO_BUFFERING).open(path).map(drop).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn ms(d: Duration) -> String {
+    format!("{:.0}", d.as_secs_f64() * 1000.0)
+}
+
+/// `label: median of n (all runs)`.
+fn summary(label: &str, runs: &[Duration]) {
+    let mut sorted = runs.to_vec();
+    sorted.sort();
+    let all: Vec<String> = runs.iter().map(|d| ms(*d)).collect();
+    println!("{label:<44} {:>7} ms   ({})", ms(sorted[sorted.len() / 2]), all.join(", "));
+}
+
+/// Files a screen of the grid shows.
+const SCREEN: usize = 40;
+
+fn bench_thumbs(folder: &Path, runs: usize) -> Result<(), String> {
+    let listing = scan_folder(folder).map_err(|e| format!("scan failed: {e:?}"))?;
+    let paths: Vec<PathBuf> = listing.files.iter().map(|e| PathBuf::from(&e.path)).collect();
+    if paths.len() < 2 * SCREEN {
+        return Err("too few pictures in the folder".into());
+    }
+    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).saturating_sub(1).max(1);
+    println!("{}: {} files, {workers} workers", folder.display(), paths.len());
+    let (mut first, mut all, mut during) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..runs {
+        for behind in [false, true] {
+            paths.iter().try_for_each(|p| forget_cached(p))?;
+            let dir = std::env::temp_dir().join(format!("lumen-bench-cache-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let (tx, rx) = mpsc::channel::<String>();
+            let tx = std::sync::Mutex::new(tx);
+            let queue = ThumbQueue::new(Arc::new(ThumbCache::new(dir.clone())), workers, move |ev| {
+                let (ThumbEvent::Ready { path } | ThumbEvent::Failed { path, .. }) = ev;
+                let _ = tx.lock().unwrap().send(path);
+            });
+            let generation = queue.open_view("bench", folder);
+            // The screen shows the last files, so the background (in name order) is elsewhere.
+            let screen: std::collections::HashSet<String> = paths.iter().rev().take(SCREEN).map(|p| p.to_string_lossy().into_owned()).collect();
+            let screen_paths: Vec<PathBuf> = screen.iter().map(PathBuf::from).collect();
+            let rest: Vec<PathBuf> = paths.iter().filter(|p| !screen.contains(&*p.to_string_lossy())).cloned().collect();
+            let start = if behind {
+                queue.enqueue_uncached("bench", rest, generation);
+                std::thread::sleep(Duration::from_millis(300));
+                let t = Instant::now();
+                queue.set_visible("bench", screen_paths);
+                t
+            } else {
+                let t = Instant::now();
+                queue.set_visible("bench", screen_paths);
+                queue.enqueue_uncached("bench", rest, generation);
+                t
+            };
+            let (mut on_screen, mut got) = (0, 0);
+            while got < paths.len() {
+                let path = rx.recv_timeout(Duration::from_secs(120)).map_err(|_| "timed out waiting for thumbnails")?;
+                got += 1;
+                if screen.contains(&path) {
+                    on_screen += 1;
+                    if on_screen == SCREEN {
+                        if behind { &mut during } else { &mut first }.push(start.elapsed());
+                        if behind {
+                            break;
+                        }
+                    }
+                }
+            }
+            if !behind {
+                all.push(start.elapsed());
+            }
+            // Leaving the folder drops what is waiting, so the queue ends quickly.
+            queue.close_view("bench");
+            drop(queue);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+    summary(&format!("{SCREEN} on screen, just opened"), &first);
+    summary(&format!("{SCREEN} on screen, background work running"), &during);
+    summary("the whole folder", &all);
+    Ok(())
+}
+
+/// Times copying one after the other against several at once, in pairs that take turns at going first.
+fn bench_copy(from: &Path, to: &Path, pairs: usize, kinds: &str) -> Result<(), String> {
+    let src = from.join(format!("lumen-bench-copy-from-{}", std::process::id()));
+    let dst = to.join(format!("lumen-bench-copy-to-{}", std::process::id()));
+    let result = (|| -> Result<(), String> {
+        std::fs::create_dir_all(&dst).map_err(|e| e.to_string())?;
+        for (kind, count, size) in [("small", 2000usize, 12usize << 10), ("medium", 500, 1 << 20), ("photos", 200, 5 << 20), ("large", 4, 1 << 30)] {
+            if !kinds.split(',').any(|k| k == kind) {
+                continue;
+            }
+            let dir = src.join(kind);
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let files: Vec<PathBuf> = (0..count).map(|i| dir.join(format!("f{i:05}.jpg"))).collect();
+            let block: Vec<u8> = (0..size.min(1 << 20)).map(|k| (k * 31 + (k >> 9)) as u8).collect();
+            for p in &files {
+                use std::io::Write;
+                let mut f = std::fs::File::create(p).map_err(|e| e.to_string())?;
+                for _ in 0..size / block.len() {
+                    f.write_all(&block).map_err(|e| e.to_string())?;
+                }
+                f.sync_all().map_err(|e| e.to_string())?;
+            }
+            for (shape, what) in [("loose files", files.clone()), ("as a folder", vec![dir.clone()])] {
+                let mut times = [Vec::new(), Vec::new()];
+                for pair in 0..pairs {
+                    for turn in 0..2 {
+                        let several = (pair + turn) % 2;
+                        files.iter().try_for_each(|p| forget_cached(p))?;
+                        let target = dst.join("run");
+                        std::fs::create_dir(&target).map_err(|e| e.to_string())?;
+                        let on_moved = |_: &Path, _: &Path| {};
+                        let mut t = Transfer::real(&on_moved, &recycle_one, &|_| {}, &NoJob);
+                        if several == 0 {
+                            t.parallel = None;
+                        }
+                        let start = Instant::now();
+                        let done = copy_files(&t, &what, &target, ConflictPolicy::Ask).map_err(|e| format!("copy failed: {e:?}"))?;
+                        times[several].push(start.elapsed());
+                        if !done.iter().all(|r| matches!(r, lumen_lib::fileops::FileResult::Done { .. })) {
+                            return Err("a file was not copied".into());
+                        }
+                        std::fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
+                        std::thread::sleep(Duration::from_millis(500));
+                    }
+                }
+                let faster = times[0].iter().zip(&times[1]).filter(|(one, many)| many < one).count();
+                println!("{count} {kind}, {shape}: several at once faster in {faster} of {pairs} pairs");
+                summary("  one after the other", &times[0]);
+                summary("  several at once", &times[1]);
+            }
+            std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })();
+    for dir in [&src, &dst] {
+        if let Err(e) = std::fs::remove_dir_all(dir) {
+            eprintln!("could not remove {}: {e}", dir.display());
+        }
+    }
+    result
+}
+
+/// `bench thumbs …` and `bench copy …`; None for the ordinary benchmark.
+fn run_mode() -> Option<Result<(), String>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let runs = |i: usize| args.get(i).and_then(|n| n.parse().ok()).unwrap_or(3);
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["thumbs", folder, ..] => Some(bench_thumbs(Path::new(folder), runs(2))),
+        ["copy", from, to, ..] => {
+            let kinds = args.get(4).map_or("small,photos", String::as_str);
+            Some(bench_copy(Path::new(from), Path::new(to), runs(3), kinds))
+        }
+        _ => None,
+    }
+}
+
 fn run() -> Result<bool, String> {
     let folder = match std::env::args().nth(1) {
         Some(f) => PathBuf::from(f),
@@ -252,7 +422,8 @@ fn run() -> Result<bool, String> {
         let _ = tx.lock().unwrap().send(msg);
     });
     let t = Instant::now();
-    queue.enqueue(paths.clone(), Priority::Visible);
+    queue.open_view("bench", &folder);
+    queue.enqueue("bench", paths.clone(), Priority::Visible);
     let mut failed = 0;
     for _ in 0..paths.len() {
         match rx.recv_timeout(Duration::from_secs(120)) {
@@ -293,6 +464,13 @@ fn run() -> Result<bool, String> {
 }
 
 fn main() {
+    if let Some(done) = run_mode() {
+        if let Err(e) = done {
+            eprintln!("bench error: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     match run() {
         Ok(true) => println!("\nall targets met"),
         Ok(false) => {

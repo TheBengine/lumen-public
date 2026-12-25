@@ -6,6 +6,8 @@ import type { Entry, FolderListing } from "../lib/types";
 interface Known {
   size: number;
   modifiedMs: number;
+  /** Answered without the file's contents: asked again once it is downloaded. */
+  online: boolean;
   ms: number;
 }
 
@@ -26,7 +28,7 @@ export class TakenDates {
     const out: Entry[] = [];
     for (const f of files) {
       const k = this.known.get(f.path);
-      if (!k || k.size !== f.size || k.modifiedMs !== f.modifiedMs) out.push(f);
+      if (!k || k.size !== f.size || k.modifiedMs !== f.modifiedMs || k.online !== !!f.online) out.push(f);
     }
     return out;
   }
@@ -36,7 +38,7 @@ export class TakenDates {
     if (folder !== this.folder) return;
     files.forEach((f, i) => {
       const ms = dates[i];
-      if (ms !== undefined) this.known.set(f.path, { size: f.size, modifiedMs: f.modifiedMs, ms });
+      if (ms !== undefined) this.known.set(f.path, { size: f.size, modifiedMs: f.modifiedMs, online: !!f.online, ms });
     });
   }
 

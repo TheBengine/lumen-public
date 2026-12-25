@@ -358,6 +358,10 @@ impl HoverStrips {
         if lock(&self.none).contains(&key) {
             return StripReply::None;
         }
+        // Not remembered: it may be downloaded later.
+        if crate::cloud::online_only(&md) {
+            return StripReply::None;
+        }
         let cancelled = || self.cancelled_to.load(Ordering::SeqCst) >= request;
         let made = self.jobs.run(Path::new(SLOT), |overtaken| {
             if cancelled() {

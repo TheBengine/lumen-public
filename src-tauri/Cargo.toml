@@ -44,7 +44,7 @@ thiserror = "2.0.21"
 notify = "8.2.2"
 notify-debouncer-full = "0.7.0"
 rusqlite = { version = "0.41.1", features = ["bundled", "functions"] }
-windows = { version = "0.62.2", features = ["Win32_Graphics_Imaging", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_Security", "Win32_System_WindowsProgramming", "Win32_System_Time", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_Globalization", "Win32_Media_MediaFoundation", "Win32_UI_Shell_Common", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_WindowsAndMessaging", "Win32_System_Console", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Power", "Win32_Storage_EnhancedStorage", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows = { version = "0.62.2", features = ["Win32_Graphics_Imaging", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_Security", "Win32_System_WindowsProgramming", "Win32_System_Time", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_Globalization", "Win32_Media_MediaFoundation", "Win32_UI_Shell_Common", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_WindowsAndMessaging", "Win32_System_Console", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Power", "Win32_Storage_EnhancedStorage", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Ioctl", "Win32_System_IO"] }
 windows-core = "0.62"
 # WebView2 settings (browser accelerator keys); the same version wry already uses.
 webview2-com = "0.39"
@@ -79,6 +79,8 @@ opt-level = 3
 strip = true
 
 [dev-dependencies]
+# A sync root of its own with real online-only files (tests of cloud.rs).
+windows = { version = "0.62.2", features = ["Win32_Storage_CloudFilters", "Win32_System_CorrelationVector"] }
 tempfile = "3.27.0"
 zune-jpegxl = "0.5.2"
 zune-core = "0.5.3"
@@ -91,10 +93,59 @@ name = "bench"
 path = "src/bin/bench.rs"
 required-features = ["bench"]
 
-# Stored film sound (sound_stream.rs) is read back with Symphonia's FLAC decoder on every seek:
-# unoptimized, a development build would answer a seek several times slower.
-[profile.dev.package.symphonia-bundle-flac]
-opt-level = 3
+# Development and test builds keep line numbers in backtraces but not every variable: linking the
+# tests after an edit takes about half the time. Set to "full" to inspect variables in a debugger.
+[profile.dev]
+debug = "line-tables-only"
 
-[profile.dev.package.symphonia-core]
-opt-level = 3
+# Libraries that work through every pixel or sample are optimized in development builds too: they
+# are built once, and unoptimized they took most of the test run (and made a development build
+# answer a seek in stored film sound several times slower).
+[profile.dev.package]
+color_quant = { opt-level = 3 }
+crc32fast = { opt-level = 3 }
+ebur128 = { opt-level = 3 }
+fast_image_resize = { opt-level = 3 }
+fdeflate = { opt-level = 3 }
+flacenc = { opt-level = 3 }
+flate2 = { opt-level = 3 }
+gif = { opt-level = 3 }
+image = { opt-level = 3 }
+image-webp = { opt-level = 3 }
+jpeg-decoder = { opt-level = 3 }
+jxl-bitstream = { opt-level = 3 }
+jxl-coding = { opt-level = 3 }
+jxl-color = { opt-level = 3 }
+jxl-frame = { opt-level = 3 }
+jxl-grid = { opt-level = 3 }
+jxl-image = { opt-level = 3 }
+jxl-modular = { opt-level = 3 }
+jxl-oxide = { opt-level = 3 }
+jxl-oxide-common = { opt-level = 3 }
+jxl-render = { opt-level = 3 }
+jxl-threadpool = { opt-level = 3 }
+jxl-vardct = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+moxcms = { opt-level = 3 }
+png = { opt-level = 3 }
+realfft = { opt-level = 3 }
+resvg = { opt-level = 3 }
+rubato = { opt-level = 3 }
+rustfft = { opt-level = 3 }
+simd-adler32 = { opt-level = 3 }
+symphonia-bundle-flac = { opt-level = 3 }
+symphonia-bundle-mp3 = { opt-level = 3 }
+symphonia-codec-aac = { opt-level = 3 }
+symphonia-codec-alac = { opt-level = 3 }
+symphonia-codec-pcm = { opt-level = 3 }
+symphonia-codec-vorbis = { opt-level = 3 }
+symphonia-core = { opt-level = 3 }
+symphonia-format-riff = { opt-level = 3 }
+tiny-skia = { opt-level = 3 }
+tiny-skia-path = { opt-level = 3 }
+transpose = { opt-level = 3 }
+usvg = { opt-level = 3 }
+weezl = { opt-level = 3 }
+xxhash-rust = { opt-level = 3 }
+zune-core = { opt-level = 3 }
+zune-jpegxl = { opt-level = 3 }

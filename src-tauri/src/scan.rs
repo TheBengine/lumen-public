@@ -23,6 +23,9 @@ pub struct Entry {
     /// can show it at once without waiting for an event.
     #[serde(default, skip_serializing_if = "is_false")]
     pub thumb: bool,
+    /// Only in the cloud: reading it would download it (cloud.rs), so nothing speculative does.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub online: bool,
     /// Name order (name_order.rs): the web layer sorts with plain string compares.
     #[serde(default)]
     pub sort_key: String,
@@ -188,6 +191,7 @@ fn build_entry(path: &Path, md: &std::fs::Metadata) -> Option<Entry> {
         size: md.len(),
         modified_ms: modified_ms(md),
         thumb: false,
+        online: crate::cloud::online_only(md),
     })
 }
 
@@ -485,6 +489,7 @@ mod tests {
             size: 1,
             modified_ms: 2,
             thumb: false,
+            online: false,
             sort_key: String::new(),
         };
         let v = serde_json::to_value(&e).unwrap();

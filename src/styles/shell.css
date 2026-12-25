@@ -252,6 +252,85 @@
   font-weight: 600;
   color: var(--text-muted);
 }
+.continue-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(var(--gap) * 2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.continue-card {
+  position: relative;
+  min-width: 0;
+}
+.continue-open {
+  display: grid;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.continue-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  margin-bottom: var(--gap);
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+.continue-art img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.continue-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  background: rgb(14 14 15 / 0.7);
+}
+.continue-progress span {
+  display: block;
+  height: 100%;
+  background: var(--text);
+}
+.continue-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.continue-left {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+.start .continue-forget {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: var(--surface);
+  color: var(--text);
+  opacity: 0;
+}
+.continue-card:hover .continue-forget,
+.continue-forget:focus-visible {
+  opacity: 1;
+}
+.start .continue-forget:hover {
+  background: var(--surface-2);
+}
 /* Named apart from the sidebar's .places / .place (app.css): sharing the names gave each list
    the other one's layout. */
 .start-places {
@@ -342,6 +421,9 @@
 
 /* ---- Narrow windows (Windows Snap halves: 640-768 px; minimum 520 px) ---- */
 @media (max-width: 760px) {
+  .continue-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   /* The info panel lies over the picture instead of squeezing it. */
   .viewer.with-info .image-view,
   .viewer.with-info .compare-view,
@@ -390,6 +472,7 @@
   .place,
   .start-place,
   .recent-open,
+  .continue-open,
   .settings-tab,
   .palette-item {
     border: 1px solid ButtonText;
@@ -424,6 +507,7 @@
   .viewer video,
   .compare-pane img,
   .film-thumb,
+  .continue-art,
   .folder-mosaic img {
     forced-color-adjust: none;
   }

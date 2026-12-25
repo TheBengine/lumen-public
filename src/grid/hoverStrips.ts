@@ -24,6 +24,8 @@ export interface StripKey {
   path: string;
   modifiedMs: number;
   size: number;
+  /** Only in the cloud: it gets no strip until it is downloaded. */
+  online?: boolean;
 }
 
 export interface StripLayout {
@@ -202,7 +204,7 @@ export function createHoverScrub<I extends { width: number; height: number }>(de
       if (enabled === false || cur?.key.path === key.path) return;
       if (cur) leave(cur.key.path);
       if (durationMs !== null && durationMs < HOVER_MIN_MS) return;
-      if (none.has(versionOf(key))) return;
+      if (key.online || none.has(versionOf(key))) return;
       if (enabled === null) void readSetting();
       const h: Hover = { key, state: IDLE, request: 0 };
       h.dwell = setTimeout(() => void start(h), HOVER_DWELL_MS);

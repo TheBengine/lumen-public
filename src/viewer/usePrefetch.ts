@@ -16,6 +16,13 @@ export function prefetchTargets(index: number, count: number, radius = PREFETCH_
   return out;
 }
 
+/** The neighbours worth loading ahead: images on this computer (reading an online-only one downloads it). */
+export function prefetchFiles(files: Entry[], index: number): Entry[] {
+  return prefetchTargets(index, files.length)
+    .map((i) => files[i])
+    .filter((f) => f.kind === "image" && !f.online);
+}
+
 /**
  * Loads and decodes the neighbouring images ahead of time (the same URL and request mode as the
  * viewer's picture, so the response and decode are reused); images no longer needed are dropped.
@@ -27,9 +34,7 @@ export function usePrefetch(files: Entry[], index: number): void {
     function run() {
     const edge = previewEdge();
     const wanted = new Map<string, true>();
-    for (const i of prefetchTargets(index, files.length)) {
-      const f = files[i];
-      if (f.kind !== "image") continue;
+    for (const f of prefetchFiles(files, index)) {
       wanted.set(imageSrc(f, edge), true);
       // Speculative too, but a neighbour's failure is logged: the viewer reports only the file it opens.
       headerOf(f).catch((e) => console.error("image_header prefetch failed", f.path, e));

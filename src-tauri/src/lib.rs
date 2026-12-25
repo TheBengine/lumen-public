@@ -2,9 +2,11 @@ pub mod animation;
 pub mod audio;
 pub mod audio_commands;
 pub mod avif_header;
+pub mod cloud;
 pub mod commands;
 pub mod db;
 pub mod decode;
+pub mod disk;
 pub mod duplicates;
 pub mod edit;
 pub mod edit_commands;
@@ -376,6 +378,8 @@ pub fn run() {
             image_commands::image_histogram,
             image_commands::set_wallpaper,
             file_commands::get_position,
+            file_commands::continue_watching,
+            file_commands::forget_position,
             file_commands::set_position,
             file_commands::find_subtitles,
             file_commands::read_subtitles,

@@ -34,6 +34,7 @@ describe("thumbFailureText", () => {
     expect(thumbFailureText({ kind: "NotFound", message: "x" }).text).toBe("File not found");
     expect(thumbFailureText({ kind: "AccessDenied", message: "x" }).text).toBe("Access denied");
     expect(thumbFailureText({ kind: "InUse", message: "x" }).text).toBe("In use by another program");
+    expect(thumbFailureText({ kind: "OnlineOnly", message: "x" })).toEqual({ text: "Only online", storeUrl: null });
     expect(thumbFailureText({ kind: "Io", message: "x" }).text).toBe("Can't read this file");
   });
   it("falls back for an unknown kind instead of throwing", () => {

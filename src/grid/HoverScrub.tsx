@@ -32,7 +32,7 @@ export default function HoverScrub({ entry, durationMs, scrub = hoverScrub }: { 
   const strip = state.phase === "ready" ? state.strip : null;
   /** What the pointer handlers read: the newest values without attaching them again. */
   const live = useRef<{ key: StripKey; durationMs: number | null; strip: LoadedStrip<HTMLImageElement> | null }>(null!);
-  live.current = { key: { path, modifiedMs: entry.modifiedMs, size: entry.size }, durationMs, strip };
+  live.current = { key: { path, modifiedMs: entry.modifiedMs, size: entry.size, online: entry.online }, durationMs, strip };
   /** The pointer's place across the tile (0 left edge, 1 right edge) and the frame last drawn. */
   const at = useRef({ fraction: 0, frame: -1 });
 

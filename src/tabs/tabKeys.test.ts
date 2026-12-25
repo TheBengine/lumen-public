@@ -11,6 +11,7 @@ describe("tab keys", () => {
     expect(tabKeyAction(key("T", { ctrl: true, shift: true }))).toBe("reopen");
     expect(tabKeyAction(key("Tab", { ctrl: true }))).toBe("next");
     expect(tabKeyAction(key("Tab", { ctrl: true, shift: true }))).toBe("previous");
+    expect(tabKeyAction(key("T", { ctrl: true, shift: true }))).toBe("reopen");
   });
 
   it("leave every other key alone", () => {

@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useState, useSyncExternalStore } from "re
 import { thumbFailureText } from "../app/messages";
 import { sharpThumbUrl, thumbUrl } from "../lib/mediaUrl";
 import type { Entry, FolderEntry, MediaError, MediaInfo } from "../lib/types";
-import { AudioIcon, BrokenImageIcon, CheckIcon, FolderIcon, PlayIcon } from "../topbar/icons";
+import { AudioIcon, BrokenImageIcon, CheckIcon, CloudIcon, FolderIcon, PlayIcon } from "../topbar/icons";
 import { formatDuration } from "./duration";
 import HoverScrub from "./HoverScrub";
 import { infoStore } from "./infoStore";
@@ -241,6 +241,7 @@ function ImageArt({ entry, sharp, onMessage }: { entry: Entry; sharp?: boolean; 
   // The last picture this tile showed: while a changed file's new thumbnail is being made, the
   // old one stays up instead of a blank tile.
   const [shown, setShown] = useState<string | null>(null);
+  if (error?.kind === "OnlineOnly") return <OnlineArt error={error} />;
   if (error) return <BrokenArt error={error} onMessage={onMessage} />;
   if (!ready) {
     return (
@@ -250,7 +251,7 @@ function ImageArt({ entry, sharp, onMessage }: { entry: Entry; sharp?: boolean; 
     );
   }
   // Remounting on every ready event (including a re-made thumb of a modified file) restarts loading and clears img errors.
-  const sharpUrl = sharp ? sharpThumbUrl(entry.path, entry.modifiedMs, entry.size) : null;
+  const sharpUrl = sharp && !entry.online ? sharpThumbUrl(entry.path, entry.modifiedMs, entry.size) : null;
   return <ThumbImage key={ready} url={urlOf(entry)} sharpUrl={sharpUrl} path={entry.path} onShown={setShown} onMessage={onMessage} />;
 }
 
@@ -293,6 +294,16 @@ function ThumbImage({ url, sharpUrl, path, onShown, onMessage }: { url: string; 
           setFailed(true);
         }}
       />
+    </div>
+  );
+}
+
+/** A photo that is only in the cloud: nothing is wrong with it, and opening it downloads it. */
+function OnlineArt({ error }: { error: MediaError }) {
+  return (
+    <div className="tile-art tile-icon tile-broken">
+      <CloudIcon />
+      <span className="tile-reason">{thumbFailureText(error).text}</span>
     </div>
   );
 }

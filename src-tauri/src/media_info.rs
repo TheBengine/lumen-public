@@ -238,15 +238,25 @@ pub fn media_info_impl(db: &Mutex<Db>, items: Vec<InfoRequest>) -> Result<Vec<Me
     }
     let todo: Vec<&InfoRequest> = items.iter().zip(&known).filter(|(_, k)| k.is_none()).map(|(it, _)| it).collect();
     if !todo.is_empty() {
-        let read = read_parallel(&todo, crate::edit::available_threads(), |it| read_info(Path::new(&it.path)));
-        let rows: Vec<(MediaInfo, u64, i64)> = todo.iter().zip(&read).map(|(it, i)| (i.clone(), it.size, it.modified_ms)).collect();
+        // An online-only file is answered without its contents (reading them would download it) and
+        // that answer is not stored, so the real one is read once the file is here.
+        let read = read_parallel(&todo, crate::edit::available_threads(), |it| {
+            let path = Path::new(&it.path);
+            if crate::cloud::path_online_only(path) {
+                (MediaInfo { path: it.path.clone(), ..Default::default() }, false)
+            } else {
+                (read_info(path), true)
+            }
+        });
+        let rows: Vec<(MediaInfo, u64, i64)> =
+            todo.iter().zip(&read).filter(|(_, (_, known))| *known).map(|(it, (i, _))| (i.clone(), it.size, it.modified_ms)).collect();
         if let Err(e) = lock(db).put_media_info(&rows) {
             // Still answered; it is read again next time.
             eprintln!("lumen: could not store media info: {e}");
         }
         let mut fresh = read.into_iter();
         for k in known.iter_mut().filter(|k| k.is_none()) {
-            *k = fresh.next();
+            *k = fresh.next().map(|(i, _)| i);
         }
     }
     Ok(known.into_iter().flatten().collect())

@@ -190,6 +190,7 @@ export default function DuplicatesDialog({ folder, onClose, onMessage, onRemove,
                 ? `No duplicates among ${report.scanned} photos.`
                 : `${groups.length} ${groups.length === 1 ? "group" : "groups"} among ${report.scanned} photos`}
               {report.capped ? " (only the first 40 000 were checked)" : ""}
+              {report.online > 0 ? ` ${report.online} online-only ${report.online === 1 ? "photo was" : "photos were"} left out.` : ""}
             </span>
           )
         )}

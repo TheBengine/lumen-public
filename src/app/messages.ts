@@ -25,6 +25,8 @@ export function errorText(e: unknown, what: string, opts: { folder?: boolean } =
       return "The disk is full.";
     case "InUse":
       return `Couldn't ${what}: the file is in use by another program.`;
+    case "OnlineOnly":
+      return `Couldn't ${what}: the file is only online.`;
     default:
       return `Couldn't ${what}: ${e.message}`;
   }
@@ -49,6 +51,8 @@ export function thumbFailureText(e: MediaError): { text: string; storeUrl: strin
       return { text: "Access denied", storeUrl: null };
     case "InUse":
       return { text: "In use by another program", storeUrl: null };
+    case "OnlineOnly":
+      return { text: "Only online", storeUrl: null };
     case "Decode":
     case "Io":
     default:

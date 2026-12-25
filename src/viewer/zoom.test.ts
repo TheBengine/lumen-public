@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   clampPan,
   fitScale,
-  initialZoom,
   isPixelated,
   maxScale,
   panBy,
@@ -89,17 +88,6 @@ describe("fit modes", () => {
     expect(fitScale(view, { w: 100, h: 100 }, 0.5, "shrink")).toBe(0.5);
     expect(fitScale(view, { w: 4000, h: 1000 }, 1, "shrink")).toBeCloseTo(0.25);
   });
-  it("tall images open at the window's width, top first", () => {
-    const tall = { w: 1000, h: 8000 };
-    const z = initialZoom(view, tall, 1, "fill")!;
-    expect(z.scale).toBe(1);
-    // Top edge at the view's top: centre offset = half the overflow.
-    expect(z.y).toBe((8000 - 500) / 2);
-    expect(initialZoom(view, { w: 1000, h: 1000 }, 1, "fill")).toBeNull();
-    // A narrow tall image is not enlarged in shrink mode.
-    expect(initialZoom(view, { w: 500, h: 8000 }, 1, "shrink")!.scale).toBe(1);
-    expect(initialZoom(view, { w: 50, h: 160 }, 1, "shrink")).toBeNull();
-  });
 });
 
 describe("keyboard and wheel zoom", () => {
@@ -129,7 +117,6 @@ describe("keyboard and wheel zoom", () => {
     expect(wheelIntent({ ...wheel, deltaY: 12.5, ctrlKey: true }, true)).toBe("zoom");
     expect(wheelIntent({ ...wheel, deltaY: 12.5 }, false)).toBe("zoom");
     expect(wheelIntent({ ...wheel, deltaMode: 1, deltaY: 3 }, true)).toBe("zoom");
-    expect(wheelIntent(wheel, false, true)).toBe("pan");
   });
   it("pans within the overflow", () => {
     const nat = { w: 2000, h: 1000 };

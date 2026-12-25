@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Gdi::{
     BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HGDIOBJ,
 };
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY,
+    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_INCACHEONLY, SIIGBF_THUMBNAILONLY,
 };
 
 const HR_FILE_NOT_FOUND: i32 = 0x80070002u32 as i32;
@@ -27,12 +27,22 @@ const HR_ACCESS_DENIED: i32 = 0x80070005u32 as i32;
 /// Only real thumbnails are returned (never the file-type icon); a file without one, such as an
 /// audio file with no embedded cover, fails with `Unsupported` so the grid keeps its icon.
 pub fn shell_thumbnail(path: &Path, edge: u32) -> Result<RgbaImage, MediaError> {
+    ask_shell(path, edge, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)
+}
+
+/// The thumbnail Windows already keeps for `path` in its own cache. The file itself is never
+/// opened, so an online-only file stays online; fails with `Unsupported` when there is none.
+pub fn cached_shell_thumbnail(path: &Path, edge: u32) -> Result<RgbaImage, MediaError> {
+    ask_shell(path, edge, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK | SIIGBF_INCACHEONLY)
+}
+
+fn ask_shell(path: &Path, edge: u32, flags: SIIGBF) -> Result<RgbaImage, MediaError> {
     ensure_com();
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
     let factory: IShellItemImageFactory =
         unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None) }.map_err(|e| map_error(e, path))?;
     let side = edge.min(i32::MAX as u32) as i32;
-    let hbm = unsafe { factory.GetImage(SIZE { cx: side, cy: side }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK) }
+    let hbm = unsafe { factory.GetImage(SIZE { cx: side, cy: side }, flags) }
         .map_err(|e| map_error(e, path))?;
     let bitmap = OwnedBitmap(hbm);
     let img = bitmap_to_rgba(bitmap.0)?;
@@ -149,6 +159,16 @@ mod tests {
         let thumb = shell_thumbnail(&path, 256).expect("Windows has a PNG thumbnail handler");
         assert!(thumb.width().max(thumb.height()) <= 256, "{:?}", thumb.dimensions());
         assert!(thumb.width() > 0 && thumb.height() > 0);
+    }
+
+    #[test]
+    fn the_cached_thumbnail_is_only_ever_one_windows_made_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.png");
+        image::RgbaImage::from_fn(1200, 900, |x, y| image::Rgba([(x % 256) as u8, (y % 256) as u8, 90, 255])).save(&path).unwrap();
+        assert!(matches!(cached_shell_thumbnail(&path, 480), Err(MediaError::Unsupported(_))), "nothing is made for the asking");
+        shell_thumbnail(&path, 480).unwrap();
+        assert!(cached_shell_thumbnail(&path, 480).unwrap().width() >= 256);
     }
 
     #[test]

@@ -10,6 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "licenses": "node scripts/third-party-licenses.mjs",
+    "test:rust": "cargo test --locked --lib --manifest-path src-tauri/Cargo.toml",
+    "test:all": "tsc && vitest run && npm run test:rust && cargo check --locked --features bench --bin bench --manifest-path src-tauri/Cargo.toml",
     "tauri": "tauri"
   },
   "dependencies": {

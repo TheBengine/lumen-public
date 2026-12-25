@@ -9,7 +9,7 @@
 //! Every final rename refuses to replace an existing file. Replace sends the replaced file to the
 //! Recycle Bin first; a folder of the same name is merged into, file by file.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::ffi::{c_void, OsStr, OsString};
 use std::fs::{self, Metadata};
@@ -29,6 +29,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use xxhash_rust::xxh3::Xxh3;
 
+use super::ahead::{self, Ahead, Lead, Parallel, Staged};
 use super::jobs::JobSink;
 #[cfg(test)]
 use super::jobs::NoJob;
@@ -44,7 +45,7 @@ use crate::library::file_id::file_id;
 /// Folder name of the Recycle Bin on every drive, lowercased.
 const RECYCLE_BIN: &str = "$recycle.bin";
 /// Numbered names tried for one "keep both" before giving up.
-const MAX_NAME_TRIES: u32 = 1000;
+pub(super) const MAX_NAME_TRIES: u32 = 1000;
 /// Win32 ERROR_NOT_SAME_DEVICE: a rename cannot cross volumes.
 const ERROR_NOT_SAME_DEVICE: i32 = 17;
 /// Win32 ERROR_REQUEST_ABORTED: `CopyFile2` stopped because the progress routine said so.
@@ -63,12 +64,19 @@ const SETTABLE: u32 = FILE_ATTRIBUTE_READONLY.0
     | FILE_ATTRIBUTE_OFFLINE.0
     | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED.0;
 
+/// The attributes a copy gets from its source. Not OFFLINE: copying an online-only file downloads
+/// it, so the copy is here.
+const COPIED: u32 = SETTABLE & !FILE_ATTRIBUTE_OFFLINE.0;
+
 /// Why a cancelled file was not transferred (a `Skipped` reason).
 pub const CANCELLED: &str = "cancelled";
 
 /// Copies a file to a path that does not exist yet (`AlreadyExists` if it does), keeping its
 /// streams, attributes and times. `progress(bytes written)` returns false to stop the copy.
 pub type CopyFn<'a> = dyn Fn(&Path, &Path, &dyn Fn(u64) -> bool) -> io::Result<u64> + 'a;
+
+/// A [`CopyFn`] that may be called from several threads.
+pub type SharedCopyFn<'a> = dyn Fn(&Path, &Path, &dyn Fn(u64) -> bool) -> io::Result<u64> + Sync + 'a;
 
 /// The side effects of a transfer, injected so tests can observe and force them.
 pub struct Transfer<'a> {
@@ -82,6 +90,8 @@ pub struct Transfer<'a> {
     /// Receives what was done, for the undo journal, in the order it happened.
     pub record: &'a dyn Fn(Op),
     pub job: &'a dyn JobSink,
+    /// Copying several files at once, where the disks gain from it; None: one after the other.
+    pub parallel: Option<Parallel<'a>>,
 }
 
 impl<'a> Transfer<'a> {
@@ -92,7 +102,8 @@ impl<'a> Transfer<'a> {
         record: &'a dyn Fn(Op),
         job: &'a dyn JobSink,
     ) -> Self {
-        Transfer { on_moved, recycle, same_volume: &same_volume, copy_file: &copy2, record, job }
+        let parallel = Some(Parallel { at_once: &ahead::copies_at_once, copy: &copy2 });
+        Transfer { on_moved, recycle, same_volume: &same_volume, copy_file: &copy2, record, job, parallel }
     }
 }
 
@@ -242,7 +253,7 @@ pub fn transfer_items(
 }
 
 /// Why a transfer stopped: the job was cancelled, or an error.
-enum Stop {
+pub(super) enum Stop {
     Cancelled,
     Failed(MediaError),
 }
@@ -333,11 +344,52 @@ fn batch(
             }
         }
     }
+    // Which items are worth copying before their turn: small files. A rename needs no copy, and a folder
+    // copies its own files at once. Asked once per source folder (batches come from one or two).
+    let asked: RefCell<Option<(PathBuf, usize)>> = RefCell::new(None);
+    let at_once = |i: usize| {
+        let src = &files[i];
+        if !metas[i].as_ref().is_some_and(|m| m.is_file() && m.len() <= ahead::UP_TO) {
+            return 1;
+        }
+        let (Some(p), Some(from)) = (t.parallel, src.parent()) else { return 1 };
+        if let Some((folder, n)) = &*asked.borrow() {
+            if folder == from {
+                return *n;
+            }
+        }
+        let n = if kind == Kind::Move && (t.same_volume)(src, &dir) { 1 } else { (p.at_once)(from, &dir) };
+        asked.replace(Some((from.to_path_buf(), n)));
+        n
+    };
+    match t.parallel {
+        Some(p) if files.len() > 1 => {
+            let ahead = Ahead::new(&dir, &p);
+            std::thread::scope(|scope| {
+                let mut lead = Lead::new(scope, &ahead);
+                Ok(run_items(t, kind, files, &metas, &dir, policy, &mut |i| lead.copy_of(i, files, &at_once, t.job)))
+            })
+        }
+        _ => Ok(run_items(t, kind, files, &metas, &dir, policy, &mut |_| None)),
+    }
+}
+
+/// The batch itself: the items one by one, in order. `copy_of(i)` is item `i`'s copy when it was
+/// made ahead of its turn.
+fn run_items(
+    t: &Transfer,
+    kind: Kind,
+    files: &[PathBuf],
+    metas: &[Option<Metadata>],
+    dir: &Path,
+    policy: ConflictPolicy,
+    copy_of: &mut dyn FnMut(usize) -> Option<Staged>,
+) -> Vec<Item> {
     let mut out = Vec::with_capacity(files.len());
     let mut disk_full = false;
     // Where this batch has put files: a later file of the same name must never replace them.
     let mut placed = HashSet::new();
-    for (src, meta) in files.iter().zip(&metas) {
+    for (i, (src, meta)) in files.iter().zip(metas).enumerate() {
         let from = || src.to_string_lossy().into_owned();
         // Whether this item moved or copied anything (a merge journals each item it moves).
         let touched = Cell::new(false);
@@ -354,7 +406,13 @@ fn batch(
             FileResult::skipped_because(from(), CANCELLED)
         } else {
             t.job.current(src);
-            transfer_one(&item_t, kind, src, &dir, policy, &placed)
+            let staged = copy_of(i);
+            // Cancelled while it was waited for.
+            if t.job.cancelled() {
+                FileResult::skipped_because(from(), CANCELLED)
+            } else {
+                transfer_one(&item_t, kind, src, dir, policy, &placed, staged)
+            }
         };
         t.job.item_done();
         disk_full |= matches!(r, FileResult::Failed { error: MediaError::DiskFull, .. });
@@ -364,7 +422,7 @@ fn batch(
         let partial = touched.get() && !matches!(r, FileResult::Done { .. });
         out.push(Item { result: r, folder: meta.as_ref().is_some_and(|m| m.is_dir()), partial });
     }
-    Ok(out)
+    out
 }
 
 fn transfer_one(
@@ -374,10 +432,11 @@ fn transfer_one(
     dir: &Path,
     policy: ConflictPolicy,
     placed: &HashSet<String>,
+    staged: Option<Staged>,
 ) -> FileResult {
     let from = src.to_string_lossy().into_owned();
     let recycled = Cell::new(None);
-    let result = match transfer(t, kind, src, dir, policy, placed, &recycled) {
+    let result = match transfer(t, kind, src, dir, policy, placed, &recycled, staged) {
         Ok(Ok(to)) => FileResult::Done { from, to: to.to_string_lossy().into_owned() },
         Ok(Err(stopped)) => stopped,
         Err(Stop::Cancelled) => FileResult::skipped_because(from, CANCELLED),
@@ -392,7 +451,9 @@ fn transfer_one(
     result
 }
 
-/// `recycled` holds the file a Replace sent to the Recycle Bin until this file has taken its place.
+/// `recycled` holds the file a Replace sent to the Recycle Bin until this file has taken its place;
+/// `staged` is the copy of `src` made ahead of its turn, which is removed again when it is not used.
+#[allow(clippy::too_many_arguments)]
 fn transfer(
     t: &Transfer,
     kind: Kind,
@@ -401,6 +462,7 @@ fn transfer(
     mut policy: ConflictPolicy,
     placed: &HashSet<String>,
     recycled: &Cell<Option<PathBuf>>,
+    staged: Option<Staged>,
 ) -> Result<Step, Stop> {
     let from = || src.to_string_lossy().into_owned();
     let meta = fs::symlink_metadata(src).map_err(|e| io_error(e, "read", src))?;
@@ -506,7 +568,7 @@ fn transfer(
         return Ok(Ok(to));
     }
 
-    let to = match copy_in(t, src, &meta, dir, dest, policy, &mut names, replace, recycled, &from)? {
+    let to = match copy_in(t, src, &meta, dir, dest, policy, &mut names, replace, recycled, &from, staged)? {
         Ok(to) => to,
         stopped => return Ok(stopped),
     };
@@ -545,7 +607,7 @@ fn merge(t: &Transfer, kind: Kind, src: &Path, dest: &Path) -> Result<Step, Stop
         if t.job.cancelled() {
             return Err(Stop::Cancelled);
         }
-        match transfer_one(t, kind, child, dest, ConflictPolicy::Replace, &placed) {
+        match transfer_one(t, kind, child, dest, ConflictPolicy::Replace, &placed, None) {
             FileResult::Done { to, .. } => {
                 placed.insert(to.to_lowercase());
             }
@@ -737,7 +799,7 @@ pub fn move_exact(t: &Transfer, src: &Path, dest: &Path) -> Result<(), MediaErro
         (t.on_moved)(src, &to);
         return Ok(());
     }
-    let step = copy_in(t, src, &meta, dir, target, ConflictPolicy::Ask, &mut names, false, &Cell::new(None), &from)
+    let step = copy_in(t, src, &meta, dir, target, ConflictPolicy::Ask, &mut names, false, &Cell::new(None), &from, None)
         .map_err(stop)?;
     let to = step.map_err(taken_err)?;
     remove_source(src, &to)?;
@@ -772,7 +834,7 @@ fn rename_in(
 }
 
 /// `.<name>[.k].lumen-tmp` in `dir`: hidden temp names never shown as the real file.
-fn temp_path(dir: &Path, name: &OsStr, k: u32) -> PathBuf {
+pub(super) fn temp_path(dir: &Path, name: &OsStr, k: u32) -> PathBuf {
     let mut n = OsString::from(".");
     n.push(name);
     if k > 1 {
@@ -790,18 +852,27 @@ fn copy_file_flushed(t: &Transfer, src: &Path, meta: &Metadata, dst: &Path) -> R
         t.job.file_bytes(b);
         !t.job.cancelled()
     };
-    let n = match (t.copy_file)(src, dst, &progress) {
+    let copied = copy_flushed(t.copy_file, src, meta, dst, &progress)?;
+    if let Some(n) = copied {
+        t.job.add_bytes(n);
+    }
+    Ok(copied)
+}
+
+/// [`copy_file_flushed`] with `copy`, whose `progress` returns false to cancel.
+pub(super) fn copy_flushed(copy: &CopyFn, src: &Path, meta: &Metadata, dst: &Path, progress: &dyn Fn(u64) -> bool) -> Result<Option<u64>, Stop> {
+    let n = match copy(src, dst, progress) {
         Ok(n) => n,
         Err(e) if e.kind() == ErrorKind::AlreadyExists => return Ok(None),
         Err(e) => {
             discard(dst);
-            if e.kind() == ErrorKind::Interrupted || t.job.cancelled() {
+            if e.kind() == ErrorKind::Interrupted || !progress(0) {
                 return Err(Stop::Cancelled);
             }
             return Err(io_error(e, "copy", src).into());
         }
     };
-    let attrs = meta.file_attributes() & SETTABLE;
+    let attrs = meta.file_attributes() & COPIED;
     let finish = || -> io::Result<()> {
         // Writable for the flush, hidden until it is published.
         set_attributes(dst, FILE_FLAGS_AND_ATTRIBUTES((attrs & !FILE_ATTRIBUTE_READONLY.0) | FILE_ATTRIBUTE_HIDDEN.0))?;
@@ -814,12 +885,17 @@ fn copy_file_flushed(t: &Transfer, src: &Path, meta: &Metadata, dst: &Path) -> R
         discard(dst);
         return Err(io_error(e, "copy", src).into());
     }
-    t.job.add_bytes(n);
     Ok(Some(n))
 }
 
+/// Gives a file inside a copied folder its attributes (the folder around it is still hidden).
+pub(super) fn finish_tree_file(src: &Path, meta: &Metadata, dst: &Path) -> Result<(), MediaError> {
+    let attrs = meta.file_attributes() & COPIED;
+    set_attributes(dst, FILE_FLAGS_AND_ATTRIBUTES(normal_or(attrs))).map_err(|e| io_error(e, "copy", src))
+}
+
 /// Removes a temp file or folder left by a failed copy; failures are logged.
-fn discard(p: &Path) {
+pub(super) fn discard(p: &Path) {
     match fs::symlink_metadata(p) {
         Ok(_) => {
             if let Err(e) = remove_permanently(p) {
@@ -846,18 +922,24 @@ fn copy_in(
     replace: bool,
     recycled: &Cell<Option<PathBuf>>,
     from: &dyn Fn() -> String,
+    staged: Option<Staged>,
 ) -> Result<Step, Stop> {
     let name = dest.file_name().unwrap_or_else(|| OsStr::new("file")).to_os_string();
-    let mut tmp = None;
+    let mut tmp = staged.and_then(|s| {
+        let (bytes, others) = (s.bytes, s.others);
+        s.take(meta).inspect(|_| t.job.copied(bytes, others))
+    });
     for k in 1..=MAX_NAME_TRIES {
+        if tmp.is_some() {
+            break;
+        }
         let candidate = temp_path(dir, &name, k);
         if copy_file_flushed(t, src, meta, &candidate)?.is_some() {
             tmp = Some(candidate);
-            break;
         }
     }
     let tmp = tmp.ok_or_else(|| MediaError::Io(format!("no free temp name for {} in {}", dest.display(), dir.display())))?;
-    let attrs = meta.file_attributes() & SETTABLE;
+    let attrs = meta.file_attributes() & COPIED;
     let result = set_attributes(&tmp, FILE_FLAGS_AND_ATTRIBUTES(normal_or(attrs & !FILE_ATTRIBUTE_READONLY.0)))
         .map_err(|e| io_error(e, "unhide", &tmp))
         .and_then(|()| {
@@ -919,7 +1001,7 @@ fn copy_dir_in(
         set_attributes(&tmp, FILE_ATTRIBUTE_HIDDEN).map_err(|e| io_error(e, "hide", &tmp))?;
         let stats = copy_tree(t, src, &tmp)?;
         let attrs = fs::symlink_metadata(verbatim(src).map_err(|e| io_error(e, "read", src))?)
-            .map(|m| m.file_attributes() & SETTABLE & !FILE_ATTRIBUTE_READONLY.0)
+            .map(|m| m.file_attributes() & COPIED & !FILE_ATTRIBUTE_READONLY.0)
             .unwrap_or(0);
         set_attributes(&tmp, FILE_FLAGS_AND_ATTRIBUTES(normal_or(attrs))).map_err(|e| io_error(e, "unhide", &tmp))?;
         Ok(publish(&tmp, dest, policy, names, from)?.map(|to| (to, stats)))
@@ -931,7 +1013,10 @@ fn copy_dir_in(
 }
 
 /// Copies everything in `src` into the existing folder `dst` (an explicit stack, no recursion).
+/// Where small files are copied at once, that is done last, when all folders are there.
 fn copy_tree(t: &Transfer, src: &Path, dst: &Path) -> Result<TreeStats, Stop> {
+    let parallel = t.parallel.map(|p| (p, (p.at_once)(src, dst))).filter(|(_, n)| *n > 1);
+    let mut files = Vec::new();
     let mut stats = TreeStats { files: 0, bytes: 0, links: 0 };
     let mut stack = vec![(src.to_path_buf(), dst.to_path_buf())];
     while let Some((from_dir, to_dir)) = stack.pop() {
@@ -950,11 +1035,13 @@ fn copy_tree(t: &Transfer, src: &Path, dst: &Path) -> Result<TreeStats, Stop> {
             } else if meta.is_dir() {
                 let v = verbatim(&to).map_err(|e| io_error(e, "create", &to))?;
                 fs::create_dir(&v).map_err(|e| io_error(e, "create", &to))?;
-                let attrs = meta.file_attributes() & SETTABLE & !FILE_ATTRIBUTE_READONLY.0;
+                let attrs = meta.file_attributes() & COPIED & !FILE_ATTRIBUTE_READONLY.0;
                 if attrs != 0 {
                     set_attributes(&to, FILE_FLAGS_AND_ATTRIBUTES(attrs)).map_err(|e| io_error(e, "copy", &from))?;
                 }
                 stack.push((from, to));
+            } else if parallel.is_some() && meta.len() <= ahead::UP_TO {
+                files.push((from, to));
             } else {
                 t.job.current(&from);
                 match copy_file_flushed(t, &from, &meta, &to)? {
@@ -964,10 +1051,13 @@ fn copy_tree(t: &Transfer, src: &Path, dst: &Path) -> Result<TreeStats, Stop> {
                     }
                     None => return Err(MediaError::Io(format!("{} appeared during the copy", to.display())).into()),
                 }
-                let attrs = meta.file_attributes() & SETTABLE;
-                set_attributes(&to, FILE_FLAGS_AND_ATTRIBUTES(normal_or(attrs))).map_err(|e| io_error(e, "copy", &from))?;
+                finish_tree_file(&from, &meta, &to)?;
             }
         }
+    }
+    if let (Some((p, at_once)), false) = (parallel, files.is_empty()) {
+        stats.bytes += ahead::copy_many(p.copy, at_once, &files, t.job)?;
+        stats.files += files.len() as u64;
     }
     Ok(stats)
 }
@@ -1127,6 +1217,7 @@ fn note_replaced(e: MediaError, replaced: &Path) -> MediaError {
         MediaError::Decode(m) => MediaError::Decode(with(m)),
         MediaError::Io(m) => MediaError::Io(with(m)),
         MediaError::InUse(m) => MediaError::InUse(with(m)),
+        MediaError::OnlineOnly(m) => MediaError::OnlineOnly(with(m)),
         // These carry no text; telling the user matters more than stopping the batch here (the
         // next file runs into the full disk on its own).
         MediaError::DiskFull | MediaError::HeifExtensionMissing | MediaError::RawExtensionMissing => MediaError::Io(with(e.to_string())),
@@ -1259,13 +1350,12 @@ pub(crate) fn test_transfer<'a>(
     same_volume: &'a dyn Fn(&Path, &Path) -> bool,
     copy_file: &'a CopyFn<'a>,
 ) -> Transfer<'a> {
-    Transfer { on_moved, recycle, same_volume, copy_file, record: &|_| {}, job: &NoJob }
+    Transfer { on_moved, recycle, same_volume, copy_file, record: &|_| {}, job: &NoJob, parallel: None }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::{Cell, RefCell};
     use std::fs;
     use std::io::Write;
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
@@ -1325,13 +1415,22 @@ mod tests {
     }
 
     fn with<R>(log: &Log, same_vol: bool, f: impl FnOnce(&Transfer) -> R) -> R {
-        with_copy(log, same_vol, &copy2, f)
+        // As on a solid-state disk: several files at once.
+        at_once(log, same_vol, &copy2, &NoJob, f)
+    }
+
+    /// The seams with four copies at the same time, made by `copy`.
+    fn at_once<R>(log: &Log, same_vol: bool, copy: &SharedCopyFn<'_>, job: &dyn JobSink, f: impl FnOnce(&Transfer) -> R) -> R {
+        let (on_moved, recycle, record) = (log.on_moved(), log.recycle(), log.record());
+        let same = move |_: &Path, _: &Path| same_vol;
+        let parallel = Some(Parallel { at_once: &|_, _| 4, copy });
+        f(&Transfer { on_moved: &on_moved, recycle: &recycle, same_volume: &same, copy_file: copy, record: &record, job, parallel })
     }
 
     fn with_copy<R>(log: &Log, same_vol: bool, copy: &CopyFn<'_>, f: impl FnOnce(&Transfer) -> R) -> R {
         let (on_moved, recycle, record) = (log.on_moved(), log.recycle(), log.record());
         let same = move |_: &Path, _: &Path| same_vol;
-        f(&Transfer { on_moved: &on_moved, recycle: &recycle, same_volume: &same, copy_file: copy, record: &record, job: &NoJob })
+        f(&Transfer { on_moved: &on_moved, recycle: &recycle, same_volume: &same, copy_file: copy, record: &record, job: &NoJob, parallel: None })
     }
 
     fn tr<'a>(
@@ -1461,7 +1560,7 @@ mod tests {
             Ok(Some(PathBuf::from("bin-item")))
         };
         let record = |op: Op| ops.borrow_mut().push(op);
-        let t = Transfer { on_moved: &on_moved, recycle: &recycle, same_volume: &|_, _| true, copy_file: &copy2, record: &record, job: &NoJob };
+        let t = Transfer { on_moved: &on_moved, recycle: &recycle, same_volume: &|_, _| true, copy_file: &copy2, record: &record, job: &NoJob, parallel: None };
         let r = move_files(&t, std::slice::from_ref(&a), &dst, Replace).unwrap();
         assert_eq!(r, [FileResult::Done { from: s(&a), to: s(&dst.join("a.jpg")) }]);
         assert_eq!(*order.borrow(), ["recycled", "moved"]);
@@ -1547,6 +1646,24 @@ mod tests {
         drop(lock);
         assert!(a.exists());
         assert_eq!(names(&dst), ["b.jpg"]);
+    }
+
+    #[test]
+    fn a_copy_of_an_online_only_file_is_not_marked_offline() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+        fs::create_dir(&dst).unwrap();
+        let a = put(&src, "a.jpg", "a");
+        let inside = put(&src.join("folder"), "b.jpg", "b");
+        for p in [&a, &inside] {
+            set_attributes(p, FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_ARCHIVE).unwrap();
+        }
+        let log = Log::default();
+        with(&log, false, |t| copy_files(t, &[a, src.join("folder")], &dst, Ask)).unwrap();
+        for copy in ["a.jpg", "folder/b.jpg"] {
+            let got = fs::metadata(dst.join(copy)).unwrap().file_attributes();
+            assert_eq!(got & (FILE_ATTRIBUTE_OFFLINE.0 | FILE_ATTRIBUTE_ARCHIVE.0), FILE_ATTRIBUTE_ARCHIVE.0, "{copy}");
+        }
     }
 
     #[test]
@@ -1696,7 +1813,7 @@ mod tests {
         let big = put(&src, "big.mp4", &"v".repeat(8 << 20));
         let after = put(&src, "after.jpg", "x");
         let job = CancelAfter(Cell::new(0));
-        let t = Transfer { on_moved: &|_, _| {}, recycle: &|_| Ok(None), same_volume: &|_, _| false, copy_file: &copy2, record: &|_| {}, job: &job };
+        let t = Transfer { on_moved: &|_, _| {}, recycle: &|_| Ok(None), same_volume: &|_, _| false, copy_file: &copy2, record: &|_| {}, job: &job, parallel: None };
         let r = copy_files(&t, &[big.clone(), after.clone()], &dst, Ask).unwrap();
         assert_eq!(r, [FileResult::skipped_because(s(&big), CANCELLED), FileResult::skipped_because(s(&after), CANCELLED)]);
         assert!(names(&dst).is_empty(), "{:?}", names(&dst));
@@ -2033,7 +2150,7 @@ mod tests {
         let on_moved = |_: &Path, _: &Path| stop.set(true);
         let record = |op: Op| ops.borrow_mut().push(op);
         let job = CancelWhen(&stop);
-        let t = Transfer { on_moved: &on_moved, recycle: &|_| Ok(None), same_volume: &|_, _| true, copy_file: &copy2, record: &record, job: &job };
+        let t = Transfer { on_moved: &on_moved, recycle: &|_| Ok(None), same_volume: &|_, _| true, copy_file: &copy2, record: &record, job: &job, parallel: None };
         let items = transfer_items(&t, Kind::Move, std::slice::from_ref(&a), &dst, Replace).unwrap();
         assert_eq!(items[0].result, FileResult::skipped_because(s(&a), CANCELLED));
         assert!(items[0].partial);
@@ -2270,5 +2387,290 @@ mod tests {
         assert_eq!(fs::read(&src).unwrap(), b"src");
         // no temp files left behind
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    /// `n` files `f00.jpg`… in `src`, each with its own name as content.
+    fn many(src: &Path, n: usize) -> Vec<PathBuf> {
+        (0..n).map(|i| put(src, &format!("f{i:02}.jpg"), &format!("content {i}"))).collect()
+    }
+
+    #[test]
+    fn several_at_once_keep_order_results_and_journal() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        for kind in [Kind::Copy, Kind::Move] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+            fs::create_dir(&dst).unwrap();
+            let files = many(&src, 30);
+            put(&dst, "f07.jpg", "there before");
+            let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            let copy = |a: &Path, b: &Path, p: &dyn Fn(u64) -> bool| {
+                most.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
+                std::thread::sleep(Duration::from_millis(3));
+                let r = copy2(a, b, p);
+                running.fetch_sub(1, SeqCst);
+                r
+            };
+            let log = Log::default();
+            let r = at_once(&log, false, &copy, &NoJob, |t| transfer_items(t, kind, &files, &dst, Ask)).unwrap();
+            assert!((2..=4).contains(&most.load(SeqCst)), "{most:?} at once");
+            for (i, item) in r.iter().enumerate() {
+                let to = dst.join(files[i].file_name().unwrap());
+                if i == 7 {
+                    assert_eq!(item.result, FileResult::Conflict { from: s(&files[7]), existing: s(&to) });
+                    assert_eq!(read(&to), "there before");
+                    assert!(files[7].exists());
+                    continue;
+                }
+                assert_eq!(item.result, FileResult::Done { from: s(&files[i]), to: s(&to) });
+                assert_eq!(read(&to), format!("content {i}"));
+                assert_eq!(files[i].exists(), kind == Kind::Copy);
+                assert_eq!(fs::metadata(&to).unwrap().file_attributes() & FILE_ATTRIBUTE_HIDDEN.0, 0);
+            }
+            let journaled: Vec<PathBuf> =
+                log.ops.borrow().iter().map(|op| if let Op::Copied { created: p, .. } | Op::Moved { to: p, .. } = op { p.clone() } else { panic!("{op:?}") }).collect();
+            let mut in_order = journaled.clone();
+            in_order.sort();
+            assert_eq!(journaled, in_order);
+            assert_eq!(journaled.len(), 29);
+            no_temps(&dst);
+        }
+    }
+
+    #[test]
+    fn two_sources_of_one_name_copied_at_once_never_replace_each_other() {
+        for policy in [Ask, KeepBoth, Replace, Skip] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dst = tmp.path().join("dst");
+            fs::create_dir(&dst).unwrap();
+            let files: Vec<PathBuf> = (0..4).map(|i| put(&tmp.path().join(format!("src{i}")), "a.jpg", &format!("from {i}"))).collect();
+            let log = Log::default();
+            let r = with(&log, false, |t| copy_files(t, &files, &dst, policy)).unwrap();
+            assert_eq!(r[0], FileResult::Done { from: s(&files[0]), to: s(&dst.join("a.jpg")) });
+            assert_eq!(read(&dst.join("a.jpg")), "from 0");
+            for (i, r) in r.iter().enumerate().skip(1) {
+                if policy == KeepBoth {
+                    assert_eq!(read(&dst.join(format!("a ({}).jpg", i + 1))), format!("from {i}"));
+                } else {
+                    assert!(matches!(r, FileResult::Conflict { .. }), "{policy:?}: {r:?}");
+                }
+            }
+            assert!(log.recycled.borrow().is_empty());
+            no_temps(&dst);
+        }
+    }
+
+    #[test]
+    fn a_source_changed_after_it_was_copied_ahead_is_copied_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+        fs::create_dir(&dst).unwrap();
+        let files = many(&src, 5);
+        let ahead_of_time = temp_path(&dst, OsStr::new("f04.jpg"), 1);
+        let edited = Cell::new(false);
+        let on_moved = |_: &Path, _: &Path| {};
+        // After the first file is in place, the last (whose copy waits already) is saved again.
+        let record = |_: Op| {
+            if !edited.replace(true) {
+                for _ in 0..500 {
+                    if fs::read_to_string(&ahead_of_time).is_ok_and(|b| b == "content 4") {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                assert!(ahead_of_time.exists());
+                fs::write(&files[4], "edited 4!").unwrap();
+            }
+        };
+        let parallel = Some(Parallel { at_once: &|_, _| 4, copy: &copy2 });
+        let t = Transfer { on_moved: &on_moved, recycle: &|_| Ok(None), same_volume: &|_, _| false, copy_file: &copy2, record: &record, job: &NoJob, parallel };
+        let r = copy_files(&t, &files, &dst, Ask).unwrap();
+        assert!(r.iter().all(|r| matches!(r, FileResult::Done { .. })), "{r:?}");
+        assert_eq!(read(&dst.join("f04.jpg")), "edited 4!");
+        no_temps(&dst);
+    }
+
+    #[test]
+    fn a_disk_that_fills_up_ahead_of_time_only_fails_what_does_not_fit() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let full = || io::Error::from_raw_os_error(112);
+        // Full only while copies wait beside each other: one at a time everything fits.
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+        fs::create_dir(&dst).unwrap();
+        let files = many(&src, 12);
+        let calls = AtomicUsize::new(0);
+        let copy = |a: &Path, b: &Path, p: &dyn Fn(u64) -> bool| if calls.fetch_add(1, SeqCst) == 5 { Err(full()) } else { copy2(a, b, p) };
+        let r = at_once(&Log::default(), false, &copy, &NoJob, |t| copy_files(t, &files, &dst, Ask)).unwrap();
+        assert!(r.iter().all(|r| matches!(r, FileResult::Done { .. })), "{r:?}");
+        assert_eq!(names(&dst).len(), 12);
+
+        // Really full from the fourth file on: the rest fail without being tried, none half done.
+        let dst = tmp.path().join("dst2");
+        fs::create_dir(&dst).unwrap();
+        let copy = |a: &Path, b: &Path, p: &dyn Fn(u64) -> bool| if a.file_name().unwrap() >= OsStr::new("f03.jpg") { Err(full()) } else { copy2(a, b, p) };
+        let r = at_once(&Log::default(), false, &copy, &NoJob, |t| copy_files(t, &files, &dst, Ask)).unwrap();
+        assert!(r[..3].iter().all(|r| matches!(r, FileResult::Done { .. })), "{r:?}");
+        assert!(r[3..].iter().all(|r| matches!(r, FileResult::Failed { error: MediaError::DiskFull, .. })), "{r:?}");
+        assert_eq!(names(&dst), ["f00.jpg", "f01.jpg", "f02.jpg"]);
+    }
+
+    /// Cancelled once `after` items are done; adds up the bytes of finished files.
+    struct CancelAfter {
+        after: u64,
+        items: Cell<u64>,
+        committed: Cell<u64>,
+    }
+
+    impl JobSink for CancelAfter {
+        fn total(&self, _: u64, _: u64) {}
+        fn current(&self, _: &Path) {}
+        fn file_bytes(&self, _: u64) {}
+        fn add_bytes(&self, b: u64) {
+            self.committed.set(self.committed.get() + b);
+        }
+        fn item_done(&self) {
+            self.items.set(self.items.get() + 1);
+        }
+        fn cancelled(&self) -> bool {
+            self.items.get() >= self.after
+        }
+    }
+
+    #[test]
+    fn cancel_leaves_what_is_done_and_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+        fs::create_dir(&dst).unwrap();
+        let files = many(&src, 20);
+        let job = CancelAfter { after: 5, items: Cell::new(0), committed: Cell::new(0) };
+        let log = Log::default();
+        let r = at_once(&log, false, &copy2, &job, |t| move_files(t, &files, &dst, Ask)).unwrap();
+        for (i, r) in r.iter().enumerate() {
+            match i < 5 {
+                true => assert!(matches!(r, FileResult::Done { .. }), "{r:?}"),
+                false => assert_eq!(*r, FileResult::skipped_because(s(&files[i]), CANCELLED)),
+            }
+            assert_eq!(files[i].exists(), i >= 5);
+        }
+        assert_eq!(names(&dst).len(), 5, "the copies made ahead are gone");
+        assert_eq!(log.ops.borrow().len(), 5);
+        assert_eq!(job.committed.get(), (0..5).map(|i| format!("content {i}").len() as u64).sum::<u64>());
+    }
+
+    #[test]
+    fn a_folder_copied_at_once_is_whole_or_not_there() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+        fs::create_dir(&dst).unwrap();
+        for i in 0..5 {
+            many(&src.join(format!("sub{i}")).join("deep"), 8);
+        }
+        fs::create_dir(src.join("empty")).unwrap();
+        // One file fails: nothing is left, and the reason is that file's.
+        let failed = AtomicBool::new(false);
+        let copy = |a: &Path, b: &Path, p: &dyn Fn(u64) -> bool| {
+            if a.ends_with("sub3/deep/f05.jpg") {
+                failed.store(true, SeqCst);
+                return Err(io::Error::from_raw_os_error(32));
+            }
+            copy2(a, b, p)
+        };
+        for kind in [Kind::Copy, Kind::Move] {
+            let r = at_once(&Log::default(), false, &copy, &NoJob, |t| transfer_items(t, kind, std::slice::from_ref(&src), &dst, Ask)).unwrap();
+            assert!(matches!(&r[0].result, FileResult::Failed { error: MediaError::InUse(m), .. } if m.contains("f05.jpg")), "{r:?}");
+            assert!(names(&dst).is_empty());
+        }
+        assert!(failed.load(SeqCst));
+        // A cancelled one leaves nothing either.
+        let stop = AtomicBool::new(false);
+        struct Flag<'a>(&'a AtomicBool);
+        impl JobSink for Flag<'_> {
+            fn total(&self, _: u64, _: u64) {}
+            fn current(&self, _: &Path) {}
+            fn file_bytes(&self, _: u64) {}
+            fn add_bytes(&self, _: u64) {}
+            fn item_done(&self) {}
+            fn cancelled(&self) -> bool {
+                self.0.load(SeqCst)
+            }
+        }
+        let copy = |a: &Path, b: &Path, p: &dyn Fn(u64) -> bool| {
+            stop.store(true, SeqCst);
+            std::thread::sleep(Duration::from_millis(80));
+            copy2(a, b, p)
+        };
+        let r = at_once(&Log::default(), false, &copy, &Flag(&stop), |t| copy_files(t, std::slice::from_ref(&src), &dst, Ask)).unwrap();
+        assert_eq!(r, [FileResult::skipped_because(s(&src), CANCELLED)]);
+        assert!(names(&dst).is_empty());
+        // And a good one has everything; moved, the original is gone.
+        let r = with(&Log::default(), false, |t| move_files(t, std::slice::from_ref(&src), &dst, Ask)).unwrap();
+        assert_eq!(r, [FileResult::Done { from: s(&src), to: s(&dst.join("src")) }]);
+        assert!(!src.exists());
+        assert!(dst.join("src/empty").is_dir());
+        for i in 0..5 {
+            for k in 0..8 {
+                assert_eq!(read(&dst.join(format!("src/sub{i}/deep/f{k:02}.jpg"))), format!("content {k}"));
+            }
+        }
+    }
+
+    #[test]
+    fn large_files_are_copied_one_at_a_time() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::create_dir(&dst).unwrap();
+        let mut files = many(&src, 6);
+        for i in 0..4 {
+            let p = src.join(format!("large{i}.bin"));
+            fs::write(&p, vec![i as u8; ahead::UP_TO as usize + 1]).unwrap();
+            fs::copy(&p, src.join("sub").join(format!("large{i}.bin"))).unwrap();
+            files.insert(i * 2, p);
+        }
+        let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let copy = |a: &Path, b: &Path, p: &dyn Fn(u64) -> bool| {
+            let large = a.to_string_lossy().contains("large");
+            if large {
+                most.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let r = copy2(a, b, p);
+            if large {
+                running.fetch_sub(1, SeqCst);
+            }
+            r
+        };
+        // Loose, and as a folder (moved: the count and size are checked before the original goes).
+        let r = at_once(&Log::default(), false, &copy, &NoJob, |t| copy_files(t, &files, &dst, Ask)).unwrap();
+        assert!(r.iter().all(|r| matches!(r, FileResult::Done { .. })), "{r:?}");
+        let r = at_once(&Log::default(), false, &copy, &NoJob, |t| move_files(t, std::slice::from_ref(&src), &dst, Ask)).unwrap();
+        assert_eq!(r, [FileResult::Done { from: s(&src), to: s(&dst.join("src")) }]);
+        assert!(!src.exists());
+        assert_eq!(most.load(SeqCst), 1);
+        for i in 0..4usize {
+            for p in [dst.join(format!("large{i}.bin")), dst.join(format!("src/large{i}.bin")), dst.join(format!("src/sub/large{i}.bin"))] {
+                assert!(fs::read(&p).unwrap() == vec![i as u8; ahead::UP_TO as usize + 1], "{}", p.display());
+            }
+        }
+        no_temps(&dst);
+    }
+
+    #[test]
+    fn a_panicking_copy_is_an_ordinary_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+        fs::create_dir(&dst).unwrap();
+        let files = many(&src, 6);
+        let main = std::thread::current().id();
+        let copy = |a: &Path, b: &Path, p: &dyn Fn(u64) -> bool| {
+            assert!(std::thread::current().id() == main, "only the workers break");
+            copy2(a, b, p)
+        };
+        let r = at_once(&Log::default(), false, &copy, &NoJob, |t| copy_files(t, &files, &dst, Ask)).unwrap();
+        assert!(r.iter().all(|r| matches!(r, FileResult::Done { .. })), "copied when their turn came: {r:?}");
+        no_temps(&dst);
     }
 }

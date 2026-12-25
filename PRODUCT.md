@@ -431,7 +431,17 @@ Fast Windows desktop media viewer with image editing and batch tools.
   the picture, the next video in the folder plays when one ends. Escape leaves it.
 - Videos of 2 minutes or more remember where they were left (Lumen's database, keyed by path,
   size and time) and resume with a "Start over" option; finished ones start from the beginning.
-- Subtitles: `.srt`/`.vtt` next to the video (`Name.srt`, `Name.da.srt`, `Name (English).vtt`),
+- Continue watching (start screen, December 2026): the six films or episodes (15 minutes or more)
+  left partway most recently, each with the frame it was left at, a progress bar and the time left;
+  a click goes on from there. Removing one forgets its position. Files that are gone or were
+  replaced are left out; drives are checked in parallel in Rust and one that has not answered
+  after 1.5 s is listed unchecked. Clearing the recent folders does not clear it.
+- The sound language picked last starts the next film too (as for subtitles), when the file has a
+  track in it that is not a commentary; else the file's default track.
+- Subtitles: `.srt`/`.vtt`/`.ass`/`.ssa` next to the video (`Name.srt`, `Name.da.srt`,
+  `Name (English).vtt`) or in a `Subs`, `Subtitles` or `Sub` folder there (named after the video, in
+  a folder named after it, or any of them when it is the folder's only video). ASS keeps its text,
+  line breaks and italics, not its placing or colours. All are
   converted to WebVTT in Rust (UTF-8, UTF-16 or Windows-1252); the last chosen language comes on
   by itself. Sound tracks of a video can be chosen (WebView2 `AudioVideoTracks`). Embedded
   subtitles and chapters are read with FFmpeg since the movie player decisions below.
@@ -532,8 +542,8 @@ Fast Windows desktop media viewer with image editing and batch tools.
   zooms land on device pixels. A zoom readout shows with the overlay. `↑`/`↓` and `Shift+←/→` pan
   when zoomed; a touchpad's two-finger scroll pans, a pinch or Ctrl+wheel zooms.
 - "Enlarge small" (overlay chip, remembered on this computer) can be turned off: small images then
-  open at 100 %. Very tall images (phone screenshots, receipts) open at the window's width, top
-  first, and the wheel scrolls them until the zoom is changed.
+  open at 100 %. Every photo opens with the whole picture on screen, whatever its size or shape
+  (portrait photos and very tall images too); zooming in is always the user's own step.
 - `Space` next photo (pauses a slideshow instead), `Backspace` previous, `Home`/`End` first/last file.
 - Animated GIF, WebP and APNG play in the webview; `Space` pauses at the frame on screen ("Frame
   12 / 48, paused") and plays again, `D`/`F` step a frame (pausing first, round both ends). The
@@ -913,7 +923,7 @@ Fast Windows desktop media viewer with image editing and batch tools.
 - `Ctrl+Shift+T` brings back the tab closed last (its folders and split; the last ten closed in
   this window, tabs on the start screen are not kept). Right-click a tab: Duplicate tab, Reopen
   closed tab, Close tab, Close other tabs. A duplicate opens right after its tab and is shown.
-- A split tab is named after both its folders, left first ("Clips | Target"); two panes on the
+- A split tab is named after both its folders, left first ("Photos | Backup"); two panes on the
   same folder name it once. The tooltip has both full paths.
 - A folder whose drive is not there (unplugged, ejected, a share that is off) is "away": the pane
   keeps the folder, shows "<name> is not available" with the path and a "Try again" button where
@@ -994,3 +1004,29 @@ Fast Windows desktop media viewer with image editing and batch tools.
 - The fullscreen viewer, the editors and the dialogs are the active pane's. A file opened from
   outside whose folder is in the other pane opens there, and that pane becomes the active one.
 - A pane whose folder cannot be opened closes; the other one stays.
+
+## Cloud files, hard disks and copying decisions
+
+- Online-only files (OneDrive's "Free up space" and the like) are never downloaded by anything Lumen
+  does on its own: thumbnails, sharp thumbnails, folder previews, dates and lengths, hover previews,
+  neighbours, the next sound and the duplicate search leave them alone. Only opening, editing,
+  copying or renaming by their contents reads them. Attributes tell which they are (cloud.rs).
+- Their tile shows the picture Windows already has in its own cache, when it is at least 256 px, else
+  a cloud and "Only online" (photos) or the usual icon (video, sound, folders). Sorting by date taken
+  uses the modified time until the file is here. None of this is remembered, so everything appears
+  once the file is downloaded (the folder's watcher reports that).
+- The duplicate search says how many online-only photos it left out. A copy of an online-only file is
+  not marked offline.
+- Hard disks (the volume says it has a seek penalty; asked without administrator rights and remembered
+  for a minute): the background reads at most eight photos at a time, and starts none while photos on
+  the screen are being read. Decoding still uses every core. Eight was measured on a real disk: one
+  or four at a time made a whole folder slower, fifteen made the screen wait. Solid-state
+  disks, network shares and disks that do not say work as before (disk.rs).
+- Copying: files up to 1 MB go up to four at once when both disks are solid-state or network shares,
+  everything else one after the other. Measured in alternating pairs: 2,000 small files were faster
+  every time, 5 MB photos only mostly, and 1 GB files not at all. Only writing and flushing the hidden
+  temp file happens ahead; names, conflicts, the Recycle Bin, the journal and removing moved files
+  still go item by item, in order. A copy made ahead is used only if the original has not changed since. When the disk runs full, the copies made ahead
+  are removed and the rest goes one at a time (fileops/ahead.rs).
+- Lower priority for background thumbnail workers was tried and left out: what is on screen came no
+  faster, and the rest of the folder took about 15 % longer.

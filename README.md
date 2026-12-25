@@ -3,10 +3,12 @@
 A fast, calm viewer and editor for pictures, video and sound on Windows.
 
 - **Browse** folders as a thumbnail grid, in tabs or two folders side by side.
-- **View** JPEG, PNG, WEBP, GIF, BMP, AVIF, HEIC and JPEG XL pictures, and play video and audio.
+- **View** JPEG, PNG, WEBP, GIF, BMP, AVIF, HEIC and JPEG XL pictures, and play video and audio. Every picture opens with all of it on screen.
+- **Continue watching** films you left partway, from the start screen. Subtitles (SRT, VTT, ASS and SSA) are found next to the film or in its `Subs` folder, and the sound language you picked last is remembered.
 - **Edit** pictures: crop, straighten, rotate, light and colour, for one picture or many. The original is not overwritten unless you ask for it. JPEGs can be cropped and rotated without re-encoding.
 - **Edit** video and sound: trim, cut and save a copy.
-- **Organise** with ratings, tags, batch rename, copy and move, and find duplicates.
+- **Organise** with ratings, tags, batch rename, copy and move, and find duplicates. Many small files are copied several at a time between solid-state disks and network drives.
+- **Cloud folders** such as OneDrive: browsing does not download files that are only online. They are downloaded when you open them.
 
 The design and the reasons behind it are in [PRODUCT.md](PRODUCT.md) and [DESIGN.md](DESIGN.md).
 
@@ -30,9 +32,10 @@ The first build takes a while, because it also builds the picture libraries. For
 ## Test
 
 ```powershell
-npm test
-cargo test --manifest-path src-tauri/Cargo.toml
+npm run test:all
 ```
+
+This checks the types and runs the web and Rust tests. Run `npm test` or `npm run test:rust` for one part.
 
 ## Start from the command line
 

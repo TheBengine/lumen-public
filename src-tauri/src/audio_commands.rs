@@ -942,7 +942,9 @@ mod tests {
         let src = long_wav(dir.path(), "b.wav", 120.0);
         let result = std::thread::scope(|s| {
             let job = s.spawn(|| analyze_impl(&src, None, &|_, _| {}));
-            std::thread::sleep(Duration::from_millis(20));
+            while lock(&ANALYZING).is_none() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
             release_analysis(&src, Duration::from_millis(10)).unwrap();
             job.join().unwrap()
         });
@@ -951,7 +953,9 @@ mod tests {
         let other = long_wav(dir.path(), "c.wav", 8.0);
         let result = std::thread::scope(|s| {
             let job = s.spawn(|| analyze_impl(&other, None, &|_, _| {}));
-            std::thread::sleep(Duration::from_millis(20));
+            while lock(&ANALYZING).is_none() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
             let release = s.spawn(|| release_analysis(&other, Duration::from_millis(150)));
             std::thread::sleep(Duration::from_millis(30));
             let joined = s.spawn(|| analyze_impl(&other, None, &|_, _| {}));

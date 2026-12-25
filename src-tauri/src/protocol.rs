@@ -363,6 +363,7 @@ pub(crate) fn error_response(e: &crate::error::MediaError) -> http::Response<Vec
         E::RawExtensionMissing => (415, "raw-extension"),
         E::Decode(_) => (422, "decode"),
         E::InUse(_) => (423, "in-use"),
+        E::OnlineOnly(_) => (409, "online-only"),
         E::Io(_) | E::DiskFull => (500, "io"),
     };
     builder(status).header("X-Lumen-Error", kind).body(Vec::new()).expect("static response is valid")
@@ -585,7 +586,7 @@ fn serve_large_thumb(state: &ProtocolState, path: &Path, query: Option<&str>) ->
             .header("Cache-Control", "max-age=31536000, immutable")
             .body(bytes)
             .expect("static response is valid"),
-        Err(crate::error::MediaError::NotFound(_)) => no_store(404),
+        Err(crate::error::MediaError::NotFound(_) | crate::error::MediaError::OnlineOnly(_)) => no_store(404),
         Err(e) => {
             eprintln!("media:// sharp thumbnail of {} failed: {e}", path.display());
             no_store(500)

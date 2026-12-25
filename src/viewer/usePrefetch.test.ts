@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { prefetchTargets } from "./usePrefetch";
+import type { Entry } from "../lib/types";
+import { prefetchFiles, prefetchTargets } from "./usePrefetch";
+
+describe("prefetchFiles", () => {
+  it("leaves out films and pictures that are only online", () => {
+    const f = (name: string, o: Partial<Entry> = {}): Entry => ({ path: name, name, kind: "image", ext: "jpg", size: 1, modifiedMs: 1, sortKey: name, ...o });
+    const files = [f("a"), f("b", { online: true }), f("c"), f("d", { kind: "video" }), f("e")];
+    expect(prefetchFiles(files, 2).map((x) => x.name)).toEqual(["e", "a"]);
+  });
+});
 
 describe("prefetchTargets", () => {
   it("interleaves next and previous, nearest first", () => {

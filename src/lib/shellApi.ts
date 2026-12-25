@@ -57,6 +57,21 @@ export interface RecentFolder {
 export const recentFoldersInfo = () => invoke<RecentFolder[]>("recent_folders_info");
 export const forgetRecent = (path: string) => invoke<null>("forget_recent", { path });
 
+/** A film or episode left partway (`ContinueItem` in movie.rs). */
+export interface ContinueItem {
+  path: string;
+  /** The file name without its extension. */
+  name: string;
+  folder: string;
+  /** Seconds. */
+  position: number;
+  duration: number;
+}
+/** Films left partway, the latest first; those that are gone are left out. */
+export const continueWatching = () => invoke<ContinueItem[]>("continue_watching");
+/** Forgets where a film was left. */
+export const forgetPosition = (path: string) => invoke<null>("forget_position", { path });
+
 export type PlaceKind = "pictures" | "camera" | "videos" | "music" | "downloads" | "desktop" | "drive" | "network";
 export interface Place {
   label: string;

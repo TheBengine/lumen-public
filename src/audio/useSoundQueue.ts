@@ -123,7 +123,7 @@ export function useSoundQueue(files: Entry[], current: Entry | undefined): Sound
     () => (nextPath && nextPath !== current?.path ? files.find((f) => f.path === nextPath) : undefined),
     [files, nextPath, current?.path],
   );
-  const prefetch = nextEntry && !isAudioPlayable(nextEntry.ext) ? nextEntry.path : null;
+  const prefetch = nextEntry && !nextEntry.online && !isAudioPlayable(nextEntry.ext) ? nextEntry.path : null;
   useEffect(() => {
     if (!prefetch) return;
     let started = false;

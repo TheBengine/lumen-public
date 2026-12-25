@@ -276,6 +276,8 @@ export interface DupReport {
   groups: DupGroup[];
   scanned: number;
   capped: boolean;
+  /** Photos left out because they are only in the cloud. */
+  online: number;
 }
 /** Duplicate photos in the open folder (and its subfolders). */
 export const findDuplicates = (folder: string, recursive: boolean) => invoke<DupReport>("find_duplicates", { folder, recursive });
@@ -378,7 +380,7 @@ export interface Subtitle {
 export const getPosition = (path: string) => invoke<number | null>("get_position", { path });
 export const setPosition = (path: string, position: number, duration: number) =>
   invoke<null>("set_position", { path, position, duration });
-/** Subtitle files next to a video (SRT, WebVTT). */
+/** A video's subtitle files (SRT, ASS, WebVTT), next to it or in its Subs folder. */
 export const findSubtitles = (path: string) => invoke<Subtitle[]>("find_subtitles", { path });
 /** A subtitle file as WebVTT text. */
 export const readSubtitles = (path: string) => invoke<string>("read_subtitles", { path });

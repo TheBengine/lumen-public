@@ -58,13 +58,15 @@ beforeAll(async () => {
   ({ createRoot } = await import("react-dom/client"));
 });
 afterEach(() => {
-  act(() => root?.unmount());
+  // Forgotten and reset before the unmount: a failure there must not fail the tests after it too.
+  const mounted = root;
   root = null;
   calls.exports.length = 0;
   calls.frames.length = 0;
   calls.cancels = 0;
   calls.finish = null;
   calls.soundCopyable = true;
+  act(() => mounted?.unmount());
 });
 
 const flush = () => act(async () => {});

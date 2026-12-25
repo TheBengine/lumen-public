@@ -8,6 +8,7 @@ use crate::error::MediaError;
 pub mod drag_out;
 pub mod clip_image;
 pub mod clipboard;
+pub mod ahead;
 pub mod compare;
 pub mod cut_watch;
 pub mod jobs;

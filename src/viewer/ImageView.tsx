@@ -11,7 +11,6 @@ import ViewerError from "./ViewerError";
 import {
   clampPan,
   fitScale,
-  initialZoom,
   isPixelated,
   maxScale,
   panBy,
@@ -83,10 +82,8 @@ export default function ImageView({
   const box = useRef<HTMLDivElement>(null);
   const view = useBoxSize(box);
   const pic = usePicture(entry, defer, page);
-  /** undefined: the opening zoom (fit, or the width for tall images); null: fit. */
-  const [zoom, setZoom] = useState<Zoom | null | undefined>(undefined);
-  /** The user changed the zoom: a tall image no longer scrolls with the wheel. */
-  const [zoomChanged, setZoomChanged] = useState(false);
+  /** null: fit, the whole picture on screen; every photo opens so, whatever its size or shape. */
+  const [zoom, setZoom] = useState<Zoom | null>(null);
   const drag = useRef<{ px: number; py: number; zx: number; zy: number } | null>(null);
   const moved = useRef(false); // the press turned into a pan: its click must not close the viewer
   const downOnBackground = useRef(false);
@@ -97,10 +94,9 @@ export default function ImageView({
     if (frame === null) setFrameShown(false);
   }, [frame]);
 
-  // A new rotation or fit mode starts again from the opening zoom.
+  // A new rotation or fit mode starts again from fit.
   useEffect(() => {
-    setZoom(undefined);
-    setZoomChanged(false);
+    setZoom(null);
   }, [quarter, fitMode]);
 
   // A failure counts: its message replaces the photo that was kept under this one.
@@ -119,13 +115,10 @@ export default function ImageView({
   const nat: Size | null = natU ? rotatedSize(natU, quarter) : null;
   const fit = nat ? fitScale(view, nat, actual, fitMode) : 1;
   const max = maxScale(fit, actual);
-  const opening = nat ? initialZoom(view, nat, actual, fitMode) : null;
-  const wanted = zoom === undefined ? opening : zoom;
   let z: Zoom = { scale: fit, x: 0, y: 0 };
-  if (nat && wanted) z = clampPan({ ...wanted, scale: Math.max(fit, Math.min(max, wanted.scale)) }, view, nat);
+  if (nat && zoom) z = clampPan({ ...zoom, scale: Math.max(fit, Math.min(max, zoom.scale)) }, view, nat);
   if (nat) z = snapToPixels(z, view, nat, dpr);
   const zoomed = z.scale > fit * 1.001;
-  const scrollPans = !!opening && !zoomChanged && zoomed;
 
   // Past what the fit picture can show, the whole image is loaded (and swapped in invisibly).
   const { header, sourceW, requestFull } = pic;
@@ -139,7 +132,6 @@ export default function ImageView({
 
   /** A zoom change (not a pan): fit becomes the explicit null. */
   const zoomTo = (next: Zoom) => {
-    setZoomChanged(true);
     setZoom(next.scale <= latest.current.fit * 1.001 ? null : next);
   };
 
@@ -161,7 +153,6 @@ export default function ImageView({
           zoomTo(zoomAt(s.z, stepScale(s.z.scale, action === "zoomIn" ? 1 : -1, limits, s.actual), centre, limits, view, s.nat));
           return true;
         case "zoomFit":
-          setZoomChanged(true);
           setZoom(null);
           return true;
         case "zoomActual":
@@ -195,7 +186,7 @@ export default function ImageView({
   const onWheel = (e: ReactWheelEvent) => {
     if (!nat) return;
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? view.h : 1;
-    if (wheelIntent(e, zoomed, scrollPans) === "pan") {
+    if (wheelIntent(e, zoomed) === "pan") {
       setZoom(panBy(z, -e.deltaX * unit, -e.deltaY * unit, view, nat));
       return;
     }

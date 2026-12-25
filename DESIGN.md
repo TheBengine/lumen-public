@@ -74,6 +74,13 @@ the bottom. Same tokens and rules as above; no new colours.
 | Video timeline | 36px bar under the video editor's stage: 28px `--surface-2` lane (radius 4px), frames along the video drawn in the lane (one 64 x 28 tile per 64px, made in Rust), cut-out stretches dimmed with `rgb(14 14 15 / 0.6)`, kept parts as `--accent` at 28 % (18 % over the frames; a selection), playhead 2px `--text`; a handle at each end of each part: 28px-wide hit area around a 4px `--text` bar (radius 2px, `--text-muted` when disabled), `ew-resize` cursor, 2px `--accent` focus ring |
 | Video transport | Two rows on `--surface`: play, timeline (with a 40px waveform under it when the video has sound), position as `m:ss.mmm`; then the part label in `--text-muted`, start / end time fields (`11ch`, tabular figures), Start here, End here, Split, Cut out and Save frame (16px icons) |
 
+## Start screen: Continue watching (`src/styles/shell.css`)
+
+Three cards a row (two below 760px) on `--bg`: a 16:9 frame with `--radius` on `--surface-2`, a 4px
+progress bar along its bottom edge (`--text` on `rgb(14 14 15 / 0.7)`; not the accent, which is for
+selection and focus), the name on one line, the time left in `--text-muted` at `0.75rem`. The 28px
+remove button (`--surface`, top right) shows on hover and keyboard focus.
+
 ## Files & tags (piece 3, `src/styles/app.css`)
 
 | Element | Value |
@@ -157,6 +164,7 @@ the bottom. Same tokens and rules as above; no new colours.
 | Sharp thumbnails | No visual change: the 480 px picture is swapped for the 1024 px one when it has loaded |
 | Video hover preview | The frame under the pointer replaces the poster inside the tile's picture area (same `contain` fit on `--bg`), under the play marker, duration badge, rating and check. Position line: 3px track along the top edge, `rgb(14 14 15 / 0.6)`, filled from the left to the pointer in `--text` (2px inside the edge on selected and marked tiles, clear of the outline); no knob, no time label, no animation. Only when a preview takes longer than 0.4 s: "Loading…" in the middle of the picture, `--text-muted` on `--bg` (7.72:1), 1px 6px padding, `--radius`; no spinner. Forced colours: track `Canvas`, fill `CanvasText` |
 | Raw without codec | Broken-image tile with "Needs Raw Image Extension" and the Store button, as for HEIF |
+| Online-only photo | Neutral tile with a cloud (16 px set, 24 px here) and "Only online" in muted text; not an error, no button |
 
 ## App shell (`src/styles/shell.css`)
 

@@ -5,6 +5,7 @@ import type { LaunchTarget } from "../lib/types";
 import { errorText } from "../app/messages";
 import Menu, { type MenuAt } from "../fileops/Menu";
 import { announcePlacesChange, onPlacesChange } from "../places/placesEvents";
+import ContinueWatching from "./ContinueWatching";
 import { AudioIcon, BrokenImageIcon, CloseIcon, FilmIcon, FolderIcon } from "../topbar/icons";
 
 interface Props {
@@ -164,6 +165,7 @@ export default function StartScreen({ onPick, onOpen, onLaunch, onSettings, onMe
           {error}
         </p>
       )}
+      <ContinueWatching onLaunch={onLaunch} onMessage={onMessage} />
       {places.length > 0 && (
         <section className="start-section" aria-labelledby="places-h">
           <h2 id="places-h">Places</h2>

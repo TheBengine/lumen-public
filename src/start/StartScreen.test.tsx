@@ -5,15 +5,20 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { emit, findAll, hasClass, installMiniDom, type MiniElement } from "../test/miniDom";
 import { installMiniQuery } from "../test/miniQuery";
-import type { RecentFolder } from "../lib/shellApi";
+import type { ContinueItem, RecentFolder } from "../lib/shellApi";
+import type { LaunchTarget } from "../lib/types";
 
 const backend = {
   recentFoldersInfo: vi.fn<() => Promise<RecentFolder[]>>(),
   forgetRecent: vi.fn<(path: string) => Promise<null>>(),
+  continueWatching: vi.fn<() => Promise<ContinueItem[]>>(),
+  forgetPosition: vi.fn<(path: string) => Promise<null>>(),
 };
 vi.mock("../lib/shellApi", () => ({
   recentFoldersInfo: () => backend.recentFoldersInfo(),
   forgetRecent: (path: string) => backend.forgetRecent(path),
+  continueWatching: () => backend.continueWatching(),
+  forgetPosition: (path: string) => backend.forgetPosition(path),
   startPlaces: async () => [
     { label: "Pictures", path: "C:\\Users\\me\\Pictures", kind: "pictures" },
     { label: "OS (C:)", path: "C:\\", kind: "drive" },
@@ -44,6 +49,7 @@ const SCANS = folder("F:\\Old\\Scans", false);
 const FILM = folder("G:\\Film");
 
 const opened: string[] = [];
+const launched: LaunchTarget[] = [];
 const messages: { text: string; error: boolean }[] = [];
 
 const all = (match: (el: MiniElement) => boolean) => findAll(dom.container, match);
@@ -62,7 +68,7 @@ const mount = async () => {
       <StartScreen
         onPick={() => {}}
         onOpen={(p) => void opened.push(p)}
-        onLaunch={() => {}}
+        onLaunch={(t) => void launched.push(t)}
         onSettings={() => {}}
         onMessage={(text, error = false) => void messages.push({ text, error })}
       />,
@@ -78,13 +84,46 @@ const keyOn = (el: MiniElement, key: Record<string, unknown>) => {
 beforeEach(() => {
   backend.recentFoldersInfo.mockResolvedValue([FERIE, SCANS, FILM]);
   backend.forgetRecent.mockResolvedValue(null);
+  backend.continueWatching.mockResolvedValue([]);
+  backend.forgetPosition.mockResolvedValue(null);
 });
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
   opened.length = 0;
+  launched.length = 0;
   messages.length = 0;
   for (const f of Object.values(backend)) f.mockReset();
+});
+
+describe("start screen: continue watching", () => {
+  const film = (name: string): ContinueItem => ({ path: `D:\\Film\\${name}.mkv`, name, folder: "D:\\Film", position: 1800, duration: 6120 });
+  const cards = () => all((el) => hasClass(el, "continue-name")).map((el) => el.textContent);
+  const remove = () => all((el) => hasClass(el, "continue-forget"));
+
+  it("is not there without films left partway", async () => {
+    await mount();
+    expect(all((el) => el.localName === "h2").map((h) => h.textContent)).not.toContain("Continue watching");
+  });
+
+  it("shows what is left and opens the film", async () => {
+    backend.continueWatching.mockResolvedValue([film("Druk")]);
+    await mount();
+    expect(all((el) => hasClass(el, "continue-left"))[0].textContent).toBe("1 h 12 min left");
+    act(() => void emit(all((el) => hasClass(el, "continue-open"))[0], "click"));
+    expect(launched).toEqual([{ type: "file", folder: "D:\\Film", file: "D:\\Film\\Druk.mkv" }]);
+  });
+
+  it("removes a film; the next one gets the focus", async () => {
+    backend.continueWatching.mockResolvedValue([film("Druk"), film("Jagten")]);
+    await mount();
+    act(() => remove()[0].focus());
+    backend.continueWatching.mockResolvedValue([film("Jagten")]);
+    await act(async () => void emit(remove()[0], "click"));
+    expect(backend.forgetPosition.mock.calls).toEqual([["D:\\Film\\Druk.mkv"]]);
+    expect(cards()).toEqual(["Jagten"]);
+    expect(dom.document.activeElement).toBe(remove()[0]);
+  });
 });
 
 describe("start screen: places", () => {

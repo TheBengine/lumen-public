@@ -21,6 +21,9 @@ pub enum MediaError {
     DiskFull,
     #[error("In use by another program: {0}")]
     InUse(String),
+    /// Only in the cloud, and not worth a download nobody asked for (see cloud.rs).
+    #[error("Not downloaded: {0}")]
+    OnlineOnly(String),
 }
 
 /// Win32 ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION: another program has the file open.

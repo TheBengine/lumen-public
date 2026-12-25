@@ -1,9 +1,11 @@
 //! Thumbnail disk cache, prioritized worker queue and event batching. No Tauri dependency.
 
+use crate::cloud;
+use crate::disk::{self, Urgency};
 use crate::decode::{decode_thumbnail, encode_jpeg};
 use crate::error::MediaError;
 use crate::scan::{classify, MediaKind};
-use crate::shell_thumb::shell_thumbnail;
+use crate::shell_thumb::{cached_shell_thumbnail, shell_thumbnail};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
@@ -337,7 +339,10 @@ impl ThumbCache {
         if md.len() != size || crate::scan::modified_ms(&md) != modified_ms {
             return Err(MediaError::NotFound(format!("{} changed", path.display())));
         }
-        let bytes = render_jpeg(path, LARGE_EDGE)?;
+        if cloud::online_only(&md) {
+            return Err(not_downloaded(path));
+        }
+        let bytes = render_jpeg(path, LARGE_EDGE, Urgency::OnScreen)?;
         self.put(&key, bytes.clone())?;
         Ok(bytes)
     }
@@ -587,12 +592,20 @@ impl State {
     /// Next path to work on: what is on screen (the front view first), then requested work, then
     /// the background (the front view first). Stale deque entries are skipped. A path waiting in
     /// two views (the same folder in both panes) is taken for both at once.
-    fn pop(&mut self) -> Option<PathBuf> {
-        let taken = self.pop_views(Tier::Visible).or_else(|| self.pop_requested()).or_else(|| self.pop_views(Tier::Background))?;
+    fn take(&mut self) -> Option<(PathBuf, Urgency)> {
+        let (taken, urgency) = match self.pop_views(Tier::Visible).or_else(|| self.pop_requested()) {
+            Some(p) => (p, Urgency::OnScreen),
+            None => (self.pop_views(Tier::Background)?, Urgency::Background),
+        };
         for v in &mut self.views {
             v.tiers.remove(&taken);
         }
-        Some(taken)
+        Some((taken, urgency))
+    }
+
+    #[cfg(test)]
+    fn pop(&mut self) -> Option<PathBuf> {
+        self.take().map(|(p, _)| p)
     }
 
     fn pop_views(&mut self, tier: Tier) -> Option<PathBuf> {
@@ -825,20 +838,20 @@ impl Drop for ThumbQueue {
 
 fn worker_loop(shared: &Shared, cache: &ThumbCache, on_event: &(dyn Fn(ThumbEvent) + Send + Sync)) {
     loop {
-        let path = {
+        let (path, urgency) = {
             let mut st = lock(&shared.state);
             loop {
                 if st.shutdown {
                     return;
                 }
-                if let Some(p) = st.pop() {
+                if let Some((p, urgency)) = st.take() {
                     st.in_flight.insert(p.clone());
-                    break p;
+                    break (p, urgency);
                 }
                 st = shared.cv.wait(st).unwrap_or_else(|e| e.into_inner());
             }
         };
-        let result = catch_unwind(AssertUnwindSafe(|| process(cache, &path)))
+        let result = catch_unwind(AssertUnwindSafe(|| process(cache, &path, urgency)))
             .unwrap_or_else(|_| Err(MediaError::Decode("thumbnail worker panicked".into())));
         lock(&shared.state).in_flight.remove(&path);
         let path_s = path.to_string_lossy().to_string();
@@ -852,13 +865,13 @@ fn worker_loop(shared: &Shared, cache: &ThumbCache, on_event: &(dyn Fn(ThumbEven
 /// A file's thumbnail picture: Windows' own for video (a tone-mapped frame for HDR video), the cover (else Windows') for sound, a decode for images. Camera raw
 /// files use the picture the camera embedded (Windows' thumbnail, fast) and are decoded in full
 /// only when there is none.
-fn render_file(path: &Path) -> Result<image::RgbaImage, MediaError> {
-    render_file_at(path, THUMB_EDGE).map(|(img, _)| img)
+fn render_file(path: &Path, urgency: Urgency) -> Result<image::RgbaImage, MediaError> {
+    render_file_at(path, THUMB_EDGE, urgency).map(|(img, _)| img)
 }
 
 /// `render_file` with the long edge at most `edge`; true when Lumen decoded the picture itself
 /// (not Windows' thumbnail).
-fn render_file_at(path: &Path, edge: u32) -> Result<(image::RgbaImage, bool), MediaError> {
+fn render_file_at(path: &Path, edge: u32, urgency: Urgency) -> Result<(image::RgbaImage, bool), MediaError> {
     match classify(path) {
         // An HDR video gets a tone-mapped frame: Windows' thumbnail of one is too bright or too dark.
         Some((MediaKind::Video, _)) => match crate::video_info::hdr_thumbnail(path, edge) {
@@ -874,14 +887,17 @@ fn render_file_at(path: &Path, edge: u32) -> Result<(image::RgbaImage, bool), Me
                 Ok((on_checkerboard(decode_thumbnail(path, edge)?), true))
             }
         },
-        _ => Ok((on_checkerboard(decode_thumbnail(path, edge)?), true)),
+        _ => {
+            disk::read_ahead(path, urgency);
+            Ok((on_checkerboard(decode_thumbnail(path, edge)?), true))
+        }
     }
 }
 
 /// The thumbnail JPEG of a file at `edge`. Wide-gamut photos Lumen decoded keep their profile, so
 /// the grid shows them as the viewer does.
-fn render_jpeg(path: &Path, edge: u32) -> Result<Vec<u8>, MediaError> {
-    let (img, decoded) = render_file_at(path, edge)?;
+fn render_jpeg(path: &Path, edge: u32, urgency: Urgency) -> Result<Vec<u8>, MediaError> {
+    let (img, decoded) = render_file_at(path, edge, urgency)?;
     let jpeg = encode_jpeg(&img, JPEG_QUALITY, BG);
     if !decoded {
         return Ok(jpeg);
@@ -892,7 +908,22 @@ fn render_jpeg(path: &Path, edge: u32) -> Result<Vec<u8>, MediaError> {
     })
 }
 
-fn process(cache: &ThumbCache, path: &Path) -> Result<(), MediaError> {
+fn not_downloaded(path: &Path) -> MediaError {
+    MediaError::OnlineOnly(format!("{} is only in the cloud", path.display()))
+}
+
+/// Smaller pictures than this in Windows' cache look worse than the plain icon: the thumbnail is
+/// kept for good, also after the file is downloaded.
+const ONLINE_MIN_EDGE: u32 = 256;
+
+/// The picture of an online-only file, from what Windows has already: never a download.
+fn online_picture(path: &Path) -> Option<image::RgbaImage> {
+    // A cloud drive that offers none is normal, so that is not logged.
+    let img = cached_shell_thumbnail(path, THUMB_EDGE).ok()?;
+    (img.width().max(img.height()) >= ONLINE_MIN_EDGE).then(|| on_checkerboard(img))
+}
+
+fn process(cache: &ThumbCache, path: &Path, urgency: Urgency) -> Result<(), MediaError> {
     let md = fs::metadata(path)?;
     let key = cache_key(path, md.len(), crate::scan::modified_ms(&md));
     if cache.has_key(&key) {
@@ -902,11 +933,14 @@ fn process(cache: &ThumbCache, path: &Path) -> Result<(), MediaError> {
         if cache.has_negative(&key) {
             return Err(MediaError::Unsupported("no pictures in this folder".into()));
         }
+        if cloud::folder_online_only(&md) {
+            return Err(not_downloaded(path));
+        }
         // Only a folder with no photos or videos at all is remembered as such. Pictures that
         // failed to decode (a missing HEIF or Raw extension, offline placeholders, files locked
         // during an import) are tried again next time, since nothing about the folder changes
         // when the cause goes away.
-        return match folder_mosaic(cache, path)? {
+        return match folder_mosaic(cache, path, urgency)? {
             Some(img) => cache.put(&key, encode_jpeg(&img, JPEG_QUALITY, BG)),
             None => {
                 if let Err(w) = cache.put_negative(&key) {
@@ -916,7 +950,12 @@ fn process(cache: &ThumbCache, path: &Path) -> Result<(), MediaError> {
             }
         };
     }
-    cache.put(&key, render_jpeg(path, THUMB_EDGE)?)
+    let jpeg = if cloud::online_only(&md) {
+        encode_jpeg(&online_picture(path).ok_or_else(|| not_downloaded(path))?, JPEG_QUALITY, BG)
+    } else {
+        render_jpeg(path, THUMB_EDGE, urgency)?
+    };
+    cache.put(&key, jpeg)
 }
 
 /// Pictures in a folder mosaic: up to this many, the first by name.
@@ -930,6 +969,8 @@ struct Member {
     path: PathBuf,
     size: u64,
     modified_ms: i64,
+    /// Not downloaded: only a picture that exists already may stand for it.
+    online: bool,
 }
 
 /// The photos and videos directly in `dir`, natural name order. Hidden items follow the grid's
@@ -963,6 +1004,7 @@ fn mosaic_members(dir: &Path) -> Result<Vec<Member>, MediaError> {
             path,
             size: md.len(),
             modified_ms: crate::scan::modified_ms(&md),
+            online: cloud::online_only(&md),
         });
     }
     out.sort_by(|a, b| crate::scan::natural_cmp(&a.name, &b.name));
@@ -971,7 +1013,7 @@ fn mosaic_members(dir: &Path) -> Result<Vec<Member>, MediaError> {
 
 /// The picture of one member: its cached thumbnail, else its full thumbnail made now and cached
 /// (so entering the folder does not decode it again).
-fn cell_picture(cache: &ThumbCache, m: &Member) -> Option<image::RgbaImage> {
+fn cell_picture(cache: &ThumbCache, m: &Member, urgency: Urgency) -> Option<image::RgbaImage> {
     let key = cache_key(&m.path, m.size, m.modified_ms);
     if let Some(bytes) = cache.get_key(&key) {
         match image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg) {
@@ -979,7 +1021,10 @@ fn cell_picture(cache: &ThumbCache, m: &Member) -> Option<image::RgbaImage> {
             Err(e) => eprintln!("lumen: cached thumbnail of {} unreadable: {e}", m.path.display()),
         }
     }
-    let img = match render_file(&m.path) {
+    if m.online {
+        return online_picture(&m.path);
+    }
+    let img = match render_file(&m.path, urgency) {
         Ok(img) => img,
         Err(e) => {
             eprintln!("lumen: no mosaic picture for {}: {e}", m.path.display());
@@ -1018,18 +1063,25 @@ pub(crate) fn mosaic_layout(n: usize, edge: u32) -> Vec<(u32, u32, u32, u32)> {
 /// A folder's preview: its first photos and videos (natural name order, as the grid sorts) in a
 /// mosaic. `None` when the folder has no photos or videos, so its tile keeps the folder icon; an
 /// error when it has some but none of them could be read (worth trying again later).
-fn folder_mosaic(cache: &ThumbCache, dir: &Path) -> Result<Option<image::RgbaImage>, MediaError> {
+fn folder_mosaic(cache: &ThumbCache, dir: &Path, urgency: Urgency) -> Result<Option<image::RgbaImage>, MediaError> {
     let members = mosaic_members(dir)?;
     if members.is_empty() {
         return Ok(None);
     }
-    let pictures: Vec<image::RgbaImage> = members
-        .iter()
+    // Downloaded ones first (a stable sort: name order within each), so a few files kept online do
+    // not leave the folder without a preview.
+    let mut order: Vec<&Member> = members.iter().collect();
+    order.sort_by_key(|m| m.online);
+    let pictures: Vec<image::RgbaImage> = order
+        .into_iter()
         // A few spares, in case some can't be read.
         .take(MOSAIC_CELLS + 4)
-        .filter_map(|m| cell_picture(cache, m))
+        .filter_map(|m| cell_picture(cache, m, urgency))
         .take(MOSAIC_CELLS)
         .collect();
+    if pictures.is_empty() && members.iter().any(|m| m.online) {
+        return Err(not_downloaded(dir));
+    }
     if pictures.is_empty() {
         return Err(MediaError::Decode("none of the pictures in this folder could be read".into()));
     }
@@ -1194,7 +1246,7 @@ mod tests {
             };
             let old = dir.path().join(format!("IMG_{memory}.png"));
             image::RgbImage::from_pixel(32, 24, image::Rgb([200, 10, 10])).save(&old).unwrap();
-            process(&cache, &old).unwrap();
+            process(&cache, &old, Urgency::Background).unwrap();
             let bytes = cache.get(&old).unwrap();
             let new = dir.path().join(format!("Trip {memory}.png"));
             let md = fs::metadata(&old).unwrap();
@@ -1283,11 +1335,11 @@ mod tests {
         let cache = ThumbCache::new(dir.path().join("cache"));
         let photos = dir.path().join("photos");
         fs::create_dir(&photos).unwrap();
-        assert!(matches!(process(&cache, &photos), Err(MediaError::Unsupported(_))));
+        assert!(matches!(process(&cache, &photos, Urgency::Background), Err(MediaError::Unsupported(_))));
         for (i, c) in [[255u8, 0, 0], [0, 255, 0], [0, 0, 255]].iter().enumerate() {
             image::RgbImage::from_pixel(64, 48, image::Rgb(*c)).save(photos.join(format!("{i}.png"))).unwrap();
         }
-        process(&cache, &photos).unwrap();
+        process(&cache, &photos, Urgency::Background).unwrap();
         let img = image::load_from_memory(&cache.get(&photos).unwrap()).unwrap().into_rgb8();
         assert_eq!(img.dimensions(), (THUMB_EDGE, THUMB_EDGE));
         let near = |p: &image::Rgb<u8>, c: [u8; 3]| p.0.iter().zip(c).all(|(a, b)| (*a as i32 - b as i32).abs() < 40);
@@ -1320,7 +1372,7 @@ mod tests {
         let empty = dir.path().join("docs");
         fs::create_dir(&empty).unwrap();
         fs::write(empty.join("a.txt"), b"x").unwrap();
-        assert!(matches!(process(&cache, &empty), Err(MediaError::Unsupported(_))));
+        assert!(matches!(process(&cache, &empty, Urgency::Background), Err(MediaError::Unsupported(_))));
         let key = stat_key(&empty).unwrap();
         assert!(dir.path().join("cache").join(format!("{key}.none")).is_file());
         assert!(cache.has_negative(&key));
@@ -1330,7 +1382,7 @@ mod tests {
         let pruned = ThumbCache::new(dir.path().join("cache"));
         pruned.prune(u64::MAX);
         assert!(pruned.has_negative(&key));
-        assert!(matches!(process(&pruned, &empty), Err(MediaError::Unsupported(_))));
+        assert!(matches!(process(&pruned, &empty, Urgency::Background), Err(MediaError::Unsupported(_))));
     }
 
     #[test]
@@ -1342,7 +1394,7 @@ mod tests {
         // Pictures by name that no decoder can read (like HEIC without the extension).
         fs::write(photos.join("a.png"), b"not a png").unwrap();
         fs::write(photos.join("b.png"), b"not a png").unwrap();
-        let err = process(&cache, &photos).unwrap_err();
+        let err = process(&cache, &photos, Urgency::Background).unwrap_err();
         assert!(!matches!(err, MediaError::Unsupported(_)), "{err:?}");
         let key = stat_key(&photos).unwrap();
         assert!(!cache.has_negative(&key));
@@ -1350,7 +1402,7 @@ mod tests {
         // Once the pictures can be read (extension installed), the same folder version gets its mosaic.
         write_png(&photos.join("a.png"), 32);
         assert_eq!(stat_key(&photos).unwrap(), key, "rewriting a file keeps the folder's version");
-        process(&cache, &photos).unwrap();
+        process(&cache, &photos, Urgency::Background).unwrap();
         assert!(cache.has_key(&key));
     }
 
@@ -1500,7 +1552,7 @@ mod tests {
         st.replace_visible(V, vec![p("c"), p("b")]);
         assert_eq!(st.pop(), Some(p("c")));
         assert_eq!(st.pop(), Some(p("b")));
-        assert_eq!(st.pop(), Some(p("bg")));
+        assert_eq!(st.take(), Some((p("bg"), Urgency::Background)));
         assert_eq!(st.pop(), Some(p("a")), "left the screen: kept as background");
         assert_eq!(st.pop(), None);
     }
@@ -1760,14 +1812,14 @@ mod tests {
         let photo = dir.path().join("p3.jpg");
         let jpeg = encode_jpeg(&image::RgbaImage::from_pixel(600, 400, image::Rgba([250, 10, 10, 255])), 90, BG);
         std::fs::write(&photo, crate::icc::embed_in_jpeg(jpeg, &p3)).unwrap();
-        process(&cache, &photo).unwrap();
+        process(&cache, &photo, Urgency::Background).unwrap();
         let thumb = cache.get(&photo).unwrap();
         let mut d = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(thumb)).unwrap();
         assert_eq!(d.icc_profile().unwrap(), Some(p3));
         // An sRGB photo's thumbnail carries none.
         let plain = dir.path().join("plain.png");
         write_png(&plain, 64);
-        process(&cache, &plain).unwrap();
+        process(&cache, &plain, Urgency::Background).unwrap();
         let mut d = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(cache.get(&plain).unwrap())).unwrap();
         assert_eq!(d.icc_profile().unwrap(), None);
     }

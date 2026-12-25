@@ -22,6 +22,12 @@ pub trait JobSink {
     fn file_bytes(&self, bytes: u64);
     /// A copied file is complete: its `bytes` count as done.
     fn add_bytes(&self, bytes: u64);
+    /// `bytes` more of finished files count as done, while `writing` bytes of others are written
+    /// (several files copied at once). One report, so the count never dips in between.
+    fn copied(&self, bytes: u64, writing: u64) {
+        self.add_bytes(bytes);
+        self.file_bytes(writing);
+    }
     /// A top-level item is finished (done, skipped or failed).
     fn item_done(&self);
     /// The user asked to stop.
@@ -206,6 +212,14 @@ impl JobSink for Job {
             let mut c = lock(&self.counts);
             c.bytes_committed += bytes;
             c.bytes_in_file = 0;
+        }
+        self.send(false);
+    }
+    fn copied(&self, bytes: u64, writing: u64) {
+        {
+            let mut c = lock(&self.counts);
+            c.bytes_committed += bytes;
+            c.bytes_in_file = writing;
         }
         self.send(false);
     }

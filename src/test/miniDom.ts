@@ -286,14 +286,16 @@ export function emit(target: MiniNode, type: string, init: Record<string, unknow
 
 /** Sets `window`, `document` and friends on globalThis; returns the document and a fresh container. */
 export function installMiniDom(storage: Record<string, string> = {}) {
-  // The ready state the editors compare with.
-  Object.assign(globalThis, { HTMLMediaElement: { HAVE_METADATA: 1 } });
   const doc = new MiniDocument();
   const store = new Map(Object.entries(storage));
   const winListeners = new MiniNode(0, "#window", null);
   const frames = new Map<number, FrameRequestCallback>();
   let lastFrame = 0;
   class HTMLIFrameElement {}
+  /** Only the ready states the players compare with; media elements here are plain MiniElements. */
+  class HTMLMediaElement {
+    static readonly HAVE_METADATA = 1;
+  }
   const win = {
     document: doc,
     navigator: { userAgent: "node" },
@@ -314,6 +316,7 @@ export function installMiniDom(storage: Record<string, string> = {}) {
     cancelAnimationFrame: (id: number) => void frames.delete(id),
     HTMLElement: MiniElement,
     HTMLIFrameElement,
+    HTMLMediaElement,
     event: undefined,
     /** react-dom saves and restores text selections around commits; there are none here. */
     getSelection: () => null,
@@ -324,6 +327,7 @@ export function installMiniDom(storage: Record<string, string> = {}) {
   g.document = doc;
   g.HTMLElement = MiniElement;
   g.HTMLIFrameElement = HTMLIFrameElement;
+  g.HTMLMediaElement = HTMLMediaElement;
   g.IS_REACT_ACT_ENVIRONMENT = true;
   const container = doc.createElement("div");
   doc.body.appendChild(container);

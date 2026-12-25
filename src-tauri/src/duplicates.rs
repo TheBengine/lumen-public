@@ -55,11 +55,22 @@ pub struct DupReport {
     pub scanned: usize,
     /// More photos than could be compared: only the first `scanned` were.
     pub capped: bool,
+    /// Photos left out because they are only in the cloud: comparing them would download them.
+    pub online: usize,
 }
 
-/// Photos in `root` (and its subfolders with `recursive`), as the folder listing shows them.
-fn collect(root: &Path, recursive: bool, cancel: &AtomicBool) -> Result<(Vec<Entry>, bool), TranscodeError> {
+/// What `collect` found.
+struct Photos {
+    files: Vec<Entry>,
+    capped: bool,
+    online: usize,
+}
+
+/// Photos in `root` (and its subfolders with `recursive`), as the folder listing shows them;
+/// online-only ones are only counted.
+fn collect(root: &Path, recursive: bool, cancel: &AtomicBool) -> Result<Photos, TranscodeError> {
     let mut out = Vec::new();
+    let mut online = 0;
     let mut stack = vec![(root.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
@@ -73,16 +84,18 @@ fn collect(root: &Path, recursive: bool, cancel: &AtomicBool) -> Result<(Vec<Ent
             }
             Err(e) => return Err(TranscodeError::Failed(e)),
         };
-        out.extend(listing.files.into_iter().filter(|e| e.kind == MediaKind::Image));
+        let (away, here): (Vec<Entry>, Vec<Entry>) = listing.files.into_iter().filter(|e| e.kind == MediaKind::Image).partition(|e| e.online);
+        online += away.len();
+        out.extend(here);
         if out.len() > MAX_FILES {
             out.truncate(MAX_FILES);
-            return Ok((out, true));
+            return Ok(Photos { files: out, capped: true, online });
         }
         if recursive && depth < MAX_DEPTH {
             stack.extend(listing.folders.into_iter().map(|f| (PathBuf::from(f.path), depth + 1)));
         }
     }
-    Ok((out, false))
+    Ok(Photos { files: out, capped: false, online })
 }
 
 /// A 256-bit picture fingerprint.
@@ -123,7 +136,10 @@ fn fingerprint(cache: &ThumbCache, path: &Path) -> Option<Fingerprint> {
         .get(path)
         .and_then(|b| image::load_from_memory_with_format(&b, image::ImageFormat::Jpeg).ok())
         .map(|i| i.into_rgba8())
-        .or_else(|| decode_thumbnail(path, 128).map_err(|e| eprintln!("lumen: duplicates: {}: {e}", path.display())).ok())?;
+        .or_else(|| {
+            crate::disk::read_ahead(path, crate::disk::Urgency::Background);
+            decode_thumbnail(path, 128).map_err(|e| eprintln!("lumen: duplicates: {}: {e}", path.display())).ok()
+        })?;
     let (tw, th) = small.dimensions();
     let (width, height) = match crate::edit::export::header_size(path) {
         // The header is before EXIF rotation: match it to the thumbnail's orientation.
@@ -224,7 +240,7 @@ pub fn find_duplicates(
     cancel: &AtomicBool,
     progress: &(dyn Fn(usize, usize) + Sync),
 ) -> Result<DupReport, TranscodeError> {
-    let (files, capped) = collect(root, recursive, cancel)?;
+    let Photos { files, capped, online } = collect(root, recursive, cancel)?;
     let total = files.len();
     let prints = fingerprint_all(&files, threads, cancel, progress, &|e: &Entry| fingerprint(cache, Path::new(&e.path)));
     if cancel.load(Ordering::Relaxed) {
@@ -269,7 +285,7 @@ pub fn find_duplicates(
     }
     // Exact copies first, then by how much space the extras take.
     groups.sort_by_key(|g| (!g.exact, std::cmp::Reverse(g.files.iter().skip(1).map(|f| f.bytes).sum::<u64>())));
-    Ok(DupReport { groups, scanned: total, capped })
+    Ok(DupReport { groups, scanned: total, capped, online })
 }
 
 #[cfg(test)]
@@ -348,6 +364,7 @@ mod tests {
             size: 0,
             modified_ms: 0,
             thumb: false,
+            online: false,
             sort_key: String::new(),
         };
         let files: Vec<Entry> = (0..40).map(entry).collect();

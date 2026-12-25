@@ -6,6 +6,7 @@ import { cancelSound, onSoundProgress, prepareSound, videoInfo } from "../../lib
 import { soundUrl } from "../../lib/mediaUrl";
 import type { Entry } from "../../lib/types";
 import { silentCodec, soundTrackOsd } from "./labels";
+import { storedSoundLanguage, storeSoundLanguage } from "./storedLanguage";
 import { keepsSoundWhilePreparing, soundOptions, startingSound, type AudioTrackLike, type SoundOption } from "./soundTracks";
 import type { ProbeState } from "./useMediaProbe";
 import type { Source } from "./usePlayableSource";
@@ -108,7 +109,11 @@ export function useSoundTracks({ entry, video, probe, source, enabled, osd }: Ar
         if (preparing || sidecar) stopSidecar();
         enableNative(opt.native);
       } else startSidecar(opt, keepsSoundWhilePreparing(before, starting), current);
-      if (!starting) osd(soundTrackOsd(opt.label));
+      if (!starting) {
+        osd(soundTrackOsd(opt.label));
+        // The next film starts in this language too.
+        if (opt.lang) storeSoundLanguage(opt.lang);
+      }
     },
     [options, current, preparing, sidecar, stopSidecar, enableNative, startSidecar, osd],
   );
@@ -134,7 +139,7 @@ export function useSoundTracks({ entry, video, probe, source, enabled, osd }: Ar
     };
   }, [preparingStream, entry.path]);
 
-  // The file's default track: prepared when the webview can't play it, switched on when it can.
+  // The starting track (the language chosen last, else the file's default): prepared when the webview can't play it, switched on when it can.
   // Only while the file itself plays: a converted copy has its default track on and every track
   // playable, and while it is being made nothing plays (a decode now would only compete with it).
   const autoDone = useRef(false);
@@ -142,7 +147,7 @@ export function useSoundTracks({ entry, video, probe, source, enabled, osd }: Ar
   chooseRef.current = choose;
   useEffect(() => {
     if (autoDone.current || !enabled || source !== "native" || probe.state !== "ready") return;
-    const start = startingSound(probe.probe.audio, native);
+    const start = startingSound(probe.probe.audio, native, storedSoundLanguage());
     if (start.wait) return;
     autoDone.current = true;
     if (start.choose) chooseRef.current(start.choose, true);

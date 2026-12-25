@@ -48,6 +48,16 @@ const dwell = () => vi.advanceTimersByTimeAsync(HOVER_DWELL_MS);
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
 describe("hover scrubbing", () => {
+  it("asks nothing for a video that is only online, and does once it is downloaded", async () => {
+    vi.useFakeTimers();
+    const t = setup();
+    t.scrub.enter({ ...a, online: true }, 60_000);
+    await dwell();
+    expect(t.asked).toEqual([]);
+    t.scrub.enter(a, 60_000);
+    await dwell();
+    expect(t.asked.map((q) => q.path)).toEqual([a.path]);
+  });
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
 

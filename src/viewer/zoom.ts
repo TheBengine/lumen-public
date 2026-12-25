@@ -88,12 +88,10 @@ export interface WheelLike {
 
 /**
  * What a wheel event means. Ctrl (also a touchpad pinch) always zooms. When the image overflows,
- * a sideways scroll or the fractional pixel deltas of a precision touchpad pan; `scrollPans`
- * (a tall image shown at its width) makes a plain wheel pan vertically too.
+ * a sideways scroll or the fractional pixel deltas of a precision touchpad pan.
  */
-export function wheelIntent(e: WheelLike, zoomed: boolean, scrollPans = false): "zoom" | "pan" {
+export function wheelIntent(e: WheelLike, zoomed: boolean): "zoom" | "pan" {
   if (e.ctrlKey) return "zoom";
-  if (scrollPans) return "pan";
   if (!zoomed) return "zoom";
   const touchpad = e.deltaMode === 0 && (!Number.isInteger(e.deltaY) || !Number.isInteger(e.deltaX));
   return e.deltaX !== 0 || touchpad ? "pan" : "zoom";
@@ -107,20 +105,6 @@ export function panBy(z: Zoom, dx: number, dy: number, view: Size, nat: Size): Z
 /** The size the picture takes on screen after a view rotation of `quarter` quarter turns. */
 export function rotatedSize(nat: Size, quarter: number): Size {
   return quarter % 2 === 1 ? { w: nat.h, h: nat.w } : nat;
-}
-
-/**
- * Tall images (phone screenshots, receipts, webtoons) open at the window's width, top first, so
- * they are readable; anything else opens at fit (null).
- */
-export function initialZoom(view: Size, nat: Size, actual: number, mode: FitMode): Zoom | null {
-  if (nat.w <= 0 || nat.h <= 0 || view.w <= 0 || view.h <= 0) return null;
-  if (nat.h / nat.w <= 2.5 * (view.h / view.w)) return null;
-  const width = view.w / nat.w;
-  const scale = mode === "shrink" ? Math.min(width, actual) : width;
-  const fit = fitScale(view, nat, actual, mode);
-  if (scale <= fit * 1.001) return null;
-  return clampPan({ scale, x: 0, y: (nat.h * scale - view.h) / 2 }, view, nat);
 }
 
 /**

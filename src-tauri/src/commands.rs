@@ -943,6 +943,7 @@ mod tests {
             size: 1,
             modified_ms: 0,
             thumb: false,
+            online: false,
             sort_key: String::new(),
         };
         let change = FolderChange {
@@ -972,6 +973,7 @@ mod tests {
             size,
             modified_ms,
             thumb,
+            online: false,
             sort_key: crate::name_order::sort_key(name),
         }
     }

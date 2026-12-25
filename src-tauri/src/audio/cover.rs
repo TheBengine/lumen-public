@@ -96,6 +96,8 @@ pub fn cover_image(sound: &Path, edge: u32) -> Result<RgbaImage, MediaError> {
         Some(img) => img,
         None => folder_covers(sound)
             .iter()
+            // A cover image kept online is not downloaded for a tile.
+            .filter(|p| !crate::cloud::path_online_only(p))
             .find_map(|p| std::fs::read(p).map_err(|e| eprintln!("lumen: could not read {}: {e}", p.display())).ok().and_then(|b| decode(&b, &p.display())))
             .ok_or_else(|| MediaError::NotFound("this sound has no cover".into()))?,
     };

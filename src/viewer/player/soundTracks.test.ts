@@ -53,7 +53,7 @@ describe("soundOptions", () => {
 
   it("falls back to the element's own list when the copy and the probe disagree", () => {
     const opts = soundOptions(probed, [el({ label: "SoundHandler", language: "en" })], true);
-    expect(opts).toEqual([{ key: "n:0", label: "English", stream: null, native: 0, playable: true, name: "English", codec: "" }]);
+    expect(opts).toEqual([{ key: "n:0", label: "English", stream: null, native: 0, playable: true, name: "English", codec: "", lang: "en" }]);
     expect(soundOptions([], [], false)).toEqual([]);
   });
 
@@ -73,6 +73,17 @@ describe("startingSound", () => {
     expect(startingSound(list, [])).toEqual({ wait: true });
     expect(startingSound(list, [el({ enabled: true }), el()])).toEqual({ wait: false, choose: "s:2" });
     expect(startingSound(list, [el(), el({ enabled: true })])).toEqual({ wait: false, choose: null });
+  });
+  it("starts in the language chosen last when the file has it, but not with a commentary", () => {
+    expect(startingSound(probed, [el(), el(), el()], "da")).toEqual({ wait: false, choose: "s:3" });
+    expect(startingSound(probed, [], "sv")).toEqual({ wait: false, choose: "s:1" });
+    const danish = track({ index: 4, order: 0, language: "dan", title: "Commentary" });
+    expect(startingSound([danish, track({ index: 5, order: 1, language: "eng", isDefault: true, webPlayable: false })], [], "da")).toEqual({ wait: false, choose: "s:5" });
+    expect(soundOptions([danish], [el()], false)[0].lang).toBeNull();
+  });
+  it("prefers the default among several tracks in that language", () => {
+    const list = [track({ index: 1, order: 0, language: "dan", webPlayable: false }), track({ index: 2, order: 1, language: "dan", isDefault: true, webPlayable: false })];
+    expect(startingSound(list, [], "da")).toEqual({ wait: false, choose: "s:2" });
   });
   it("does nothing without sound", () => {
     expect(startingSound([], [])).toEqual({ wait: false, choose: null });

@@ -376,6 +376,8 @@ export function useEditSession(paths: string[], files: Entry[], onMessage: Notif
       const current = ps[index] !== undefined ? previewSrc(ps[index]) : "";
       const wanted = new Set<string>();
       for (const i of prefetchTargets(index, ps.length, 2)) {
+        // Reading an online-only file downloads it: only opening it does that.
+        if (entriesRef.current.get(ps[i])?.online) continue;
         void ensureInfo(ps[i]);
         wanted.add(previewSrc(ps[i]));
       }
