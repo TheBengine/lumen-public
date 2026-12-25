@@ -1,0 +1,135 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability for the main window",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-set-title",
+    "core:window:allow-destroy",
+    "core:window:allow-close",
+    "core:window:allow-set-always-on-top",
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [
+        {
+          "path": "**/*.[jJ][pP][gG]"
+        },
+        {
+          "path": "**/*.[jJ][pP][eE][gG]"
+        },
+        {
+          "path": "**/*.[pP][nN][gG]"
+        },
+        {
+          "path": "**/*.[wW][eE][bB][pP]"
+        },
+        {
+          "path": "**/*.[gG][iI][fF]"
+        },
+        {
+          "path": "**/*.[aA][vV][iI][fF]"
+        },
+        {
+          "path": "**/*.[bB][mM][pP]"
+        },
+        {
+          "path": "**/*.[jJ][xX][lL]"
+        },
+        {
+          "path": "**/*.[hH][eE][iI][cC]"
+        },
+        {
+          "path": "**/*.[hH][eE][iI][fF]"
+        },
+        {
+          "path": "**/*.[mM][pP]4"
+        },
+        {
+          "path": "**/*.[wW][eE][bB][mM]"
+        },
+        {
+          "path": "**/*.[mM][oO][vV]"
+        },
+        {
+          "path": "**/*.[mM][kK][vV]"
+        },
+        {
+          "path": "**/*.[aA][vV][iI]"
+        },
+        {
+          "path": "**/*.[wW][mM][vV]"
+        },
+        {
+          "path": "**/*.[mM][pP]3"
+        },
+        {
+          "path": "**/*.[aA][aA][cC]"
+        },
+        {
+          "path": "**/*.[mM]4[aA]"
+        },
+        {
+          "path": "**/*.[fF][lL][aA][cC]"
+        },
+        {
+          "path": "**/*.[wW][aA][vV]"
+        },
+        {
+          "path": "**/*.[oO][gG][gG]"
+        },
+        {
+          "path": "**/*.[oO][pP][uU][sS]"
+        },
+        {
+          "path": "**/*.[mM]4[bB]"
+        },
+        {
+          "path": "**/*.[oO][gG][aA]"
+        },
+        {
+          "path": "**/*.[wW][eE][bB][aA]"
+        },
+        {
+          "path": "**/*.[wW][mM][aA]"
+        },
+        {
+          "path": "**/*.[aA][iI][fF]"
+        },
+        {
+          "path": "**/*.[aA][iI][fF][fF]"
+        },
+        {
+          "path": "**/*.[aA][iI][fF][cC]"
+        },
+        {
+          "path": "**/*.[aA][mM][rR]"
+        },
+        {
+          "path": "**/*.[mM][pP]2"
+        },
+        {
+          "path": "**/*.[mM][kK][aA]"
+        },
+        {
+          "path": "**/*.[cC][aA][fF]"
+        }
+      ]
+    },
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "ms-windows-store://**"
+        },
+        {
+          "url": "https://www.openstreetmap.org/*"
+        }
+      ]
+    },
+    "opener:allow-reveal-item-in-dir"
+  ]
+}

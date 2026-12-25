@@ -1,0 +1,19 @@
+{
+  "geometry": [
+    { "name": "identity", "source": [4000, 3000], "recipe": {}, "width": 4000, "height": 3000, "matrix": [1, 0, 0, 0, 1, 0] },
+    { "name": "rotate90", "source": [4000, 3000], "recipe": { "rotate": 90 }, "width": 3000, "height": 4000, "matrix": [0, 1, 0, -1, 0, 3000] },
+    { "name": "flipH", "source": [4000, 3000], "recipe": { "flipH": true }, "width": 4000, "height": 3000, "matrix": [-1, 0, 4000, 0, 1, 0] },
+    { "name": "crop", "source": [4000, 3000], "recipe": { "crop": { "x": 0.25, "y": 0.5, "w": 0.5, "h": 0.5 } }, "width": 2000, "height": 1500, "matrix": [1, 0, 1000, 0, 1, 1500] },
+    { "name": "straighten10", "source": [4000, 3000], "recipe": { "straighten": 10 }, "width": 3289, "height": 2466,
+      "matrix": [0.984808, 0.173648, 166.556854, -0.173648, 0.984808, 571.052072],
+      "crop": { "x": 0.08893, "y": 0.08893, "w": 0.822139, "h": 0.822139 } },
+    { "name": "fit169", "source": [3000, 4000], "recipe": { "mode": { "type": "fit" }, "aspect": { "type": "ratio", "w": 16, "h": 9 }, "margin": 0.1 }, "width": 8533, "height": 4800, "matrix": [1, 0, -2766, 0, 1, -400] },
+    { "name": "fractionalCrop", "source": [6000, 4000], "recipe": { "crop": { "x": 0.1234, "y": 0.0567, "w": 0.5, "h": 0.3333 } }, "width": 3000, "height": 1333,
+      "matrix": [1, 0, 740, 0, 1, 227], "crop": { "x": 0.1233333, "y": 0.05675, "w": 0.5, "h": 0.33325 } },
+    { "name": "fractionalCropRotated", "source": [6000, 4000], "recipe": { "rotate": 90, "crop": { "x": 0.3001, "y": 0.0, "w": 0.6999, "h": 0.5 } }, "width": 2800, "height": 3000,
+      "matrix": [0, 1, 0, -1, 0, 2800], "crop": { "x": 0.3, "y": 0.0, "w": 0.7, "h": 0.5 } },
+    { "name": "fitOddParity", "source": [4001, 3000], "recipe": { "mode": { "type": "fit" }, "aspect": { "type": "ratio", "w": 1, "h": 1 } }, "width": 4001, "height": 4001, "matrix": [1, 0, 0, 0, 1, -500] },
+    { "name": "combo", "source": [4000, 3000], "recipe": { "rotate": 270, "flipV": true, "straighten": -5, "crop": { "x": 0.1, "y": 0.2, "w": 0.6, "h": 0.5 } }, "width": 1800, "height": 2000,
+      "matrix": [0.087156, 0.996195, 699.979471, 0.996195, -0.087156, 409.153254] }
+  ]
+}

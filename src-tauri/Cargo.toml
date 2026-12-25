@@ -1,0 +1,100 @@
+[package]
+name = "lumen"
+version = "0.1.0"
+description = "Lumen media viewer"
+authors = ["TheBengine"]
+license = "MIT"
+edition = "2021"
+default-run = "lumen"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "lumen_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+# libjxl (BSD-3): jpegxl-src supplies the sources, build.rs builds them with CMake/MSVC
+# (src/edit/jxl_ffi.rs is the FFI). serde_json reads `cargo metadata` to find them.
+jpegxl-src = "0.12"
+cmake = "0.1.58"
+serde_json = "1"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri-plugin-dialog = "2.8.4"
+tauri-plugin-single-instance = "2.5.5"
+image = { version = "0.25", default-features = false, features = ["png", "gif", "webp", "bmp", "jpeg"] }
+# Colour management of editor previews (already a dependency of `image`).
+moxcms = "0.8.1"
+jxl-oxide = "0.12.6"
+fast_image_resize = "6.1.0"
+kamadak-exif = "0.6.2"
+xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
+lru = "0.19.0"
+percent-encoding = "2.3.2"
+thiserror = "2.0.21"
+notify = "8.2.2"
+notify-debouncer-full = "0.7.0"
+rusqlite = { version = "0.41.1", features = ["bundled", "functions"] }
+windows = { version = "0.62.2", features = ["Win32_Graphics_Imaging", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_Security", "Win32_System_WindowsProgramming", "Win32_System_Time", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_Globalization", "Win32_Media_MediaFoundation", "Win32_UI_Shell_Common", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_WindowsAndMessaging", "Win32_System_Console", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Power", "Win32_Storage_EnhancedStorage", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-core = "0.62"
+# WebView2 settings (browser accelerator keys); the same version wry already uses.
+webview2-com = "0.39"
+jpeg-decoder = { version = "0.3.2", default-features = false }
+# Native encoders for edited images. turbojpeg builds without SIMD, so NASM is not needed.
+turbojpeg = { version = "1.5", default-features = false, features = ["cmake"] }
+webp = { version = "0.3", default-features = false }
+img-parts = "0.4"
+# Only for the bench binary (JXL fixture generation); off by default.
+zune-jpegxl = { version = "0.5.2", optional = true }
+zune-core = { version = "0.5.3", optional = true }
+symphonia = { version = "0.5.5", features = ["all"] }
+flacenc = "0.5.1"
+rubato = "0.15"
+# Spectrograms (already built for rubato).
+realfft = "3.5"
+ebur128 = "0.1.11"
+opus = "0.4.0"
+ogg = "0.9.2"
+resvg = { version = "0.47.0", default-features = false, features = ["text", "raster-images"] }
+# SVGZ is inflated here with a size limit (usvg would inflate it without one).
+flate2 = "1"
+# Audio tags (copying them into saved sound, the info panel, covers).
+lofty = "0.25"
+
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
+zune-jpegxl = "0.5.2"
+zune-core = "0.5.3"
+
+[features]
+bench = ["dep:zune-jpegxl", "dep:zune-core"]
+
+[[bin]]
+name = "bench"
+path = "src/bin/bench.rs"
+required-features = ["bench"]
+
+# Stored film sound (sound_stream.rs) is read back with Symphonia's FLAC decoder on every seek:
+# unoptimized, a development build would answer a seek several times slower.
+[profile.dev.package.symphonia-bundle-flac]
+opt-level = 3
+
+[profile.dev.package.symphonia-core]
+opt-level = 3

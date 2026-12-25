@@ -1,0 +1,47 @@
+# Lumen
+
+A fast, calm viewer and editor for pictures, video and sound on Windows.
+
+- **Browse** folders as a thumbnail grid, in tabs or two folders side by side.
+- **View** JPEG, PNG, WEBP, GIF, BMP, AVIF, HEIC and JPEG XL pictures, and play video and audio.
+- **Edit** pictures: crop, straighten, rotate, light and colour, for one picture or many. The original is not overwritten unless you ask for it. JPEGs can be cropped and rotated without re-encoding.
+- **Edit** video and sound: trim, cut and save a copy.
+- **Organise** with ratings, tags, batch rename, copy and move, and find duplicates.
+
+The design and the reasons behind it are in [PRODUCT.md](PRODUCT.md) and [DESIGN.md](DESIGN.md).
+
+## What you need
+
+- Windows with WebView2, which Windows 11 includes.
+- [FFmpeg](https://ffmpeg.org) for some video formats and for editing video. Lumen does not include it. It looks for `ffmpeg.exe` and `ffprobe.exe` next to `lumen.exe`, on `PATH` and in winget's links folder.
+- The HEIF Image Extensions from the Microsoft Store for HEIC pictures.
+
+## Build
+
+Install [Node.js](https://nodejs.org), [Rust](https://rustup.rs) with the MSVC toolchain, Visual Studio 2022 or its Build Tools with the C++ workload, and [CMake](https://cmake.org). Then run:
+
+```powershell
+npm ci
+npm run tauri build
+```
+
+The first build takes a while, because it also builds the picture libraries. For development, use `npm run tauri dev`.
+
+## Test
+
+```powershell
+npm test
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+## Start from the command line
+
+```powershell
+lumen.exe "D:\Film\holiday.mp4" --start=90.5
+```
+
+This opens the file at 90.5 seconds. A folder can be opened the same way, without `--start`.
+
+## Licence
+
+Lumen is under the [MIT licence](LICENSE). It is built with software by others, listed with their licences in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt). Run `npm run licenses` to write that list again after a dependency changes.

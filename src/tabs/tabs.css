@@ -1,0 +1,246 @@
+/* The tab strip along the top of the window, and the panes of a split tab. Same tokens and rules
+   as app.css (DESIGN.md): surfaces by value steps, no borders, shadows or stripes. */
+
+:root {
+  /* Height of the tab strip (the drop note starts below it). */
+  --tabstrip-h: 36px;
+}
+
+.tabstrip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--tabstrip-h);
+  padding: 0 calc(var(--gap) * 2);
+  background: var(--bg);
+  user-select: none;
+}
+.tabstrip[hidden] {
+  display: none;
+}
+.tabs {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+/* Tabs share the width down to 104px each; then the strip scrolls. */
+.tab {
+  flex: 0 1 220px;
+  min-width: 104px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  transition: background-color 120ms, color 120ms;
+}
+.tab:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+.tab.active {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.tab.dragging {
+  cursor: grabbing;
+}
+.tab-name {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+.tab-name:focus-visible {
+  outline-offset: -2px;
+}
+.tab-close,
+.tab-new {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 120ms, color 120ms;
+}
+.tab-close .icon-svg {
+  width: 12px;
+  height: 12px;
+}
+/* The × shows on the active tab and on the one under the pointer. */
+.tab:not(.active):not(:hover) .tab-close {
+  visibility: hidden;
+}
+.tab-close:hover {
+  background: #2c2c31;
+  color: var(--text);
+}
+.tab.active .tab-close:hover {
+  background: var(--surface);
+}
+.tab-new:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* The window: the strip, then the tab on screen. */
+.shell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.shell > .app {
+  flex: 1;
+  height: auto;
+}
+/* The drop note keeps clear of the strip. */
+.shell .drop-overlay {
+  top: calc(56px + var(--tabstrip-h));
+}
+
+/* A tab's folder panes: one, or two side by side. */
+.panes {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+}
+.pane {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* Files held over a pane: the shared drop outline, drawn above the tiles. */
+.pane.drop-over {
+  outline: none;
+}
+.pane.drop-over::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  pointer-events: none;
+}
+/* Side by side: the left pane takes its share (--split, set per tab and while the divider is
+   dragged), the right one the rest. */
+.panes.split > .pane[data-side="left"] {
+  flex: 0 0 calc((100% - 8px) * var(--split, 0.5));
+}
+.pane-divider {
+  flex: none;
+  width: 8px;
+  background: var(--surface);
+  cursor: col-resize;
+  touch-action: none;
+  transition: background-color 120ms;
+}
+.pane-divider:hover,
+.pane-divider.dragging {
+  background: var(--surface-2);
+}
+.pane-divider:focus-visible {
+  outline-offset: -2px;
+}
+/* Each pane names its folder. The active pane (the one the top bar, the keys and Paste act on)
+   is a value step lighter with its name in full strength; in the other one the selected tile's
+   ring is grey, as an unfocused selection is in Explorer. */
+.pane-head {
+  flex: none;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  padding: 0 calc(var(--gap) * 2);
+  background: var(--surface);
+  color: var(--text-muted);
+  user-select: none;
+  transition: background-color 120ms, color 120ms;
+}
+.pane.active > .pane-head {
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
+}
+.pane-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panes.split > .pane:not(.active) .tile.selected:not(.marked) {
+  outline-color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab,
+  .tab-close,
+  .tab-new,
+  .pane-divider,
+  .pane-head {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .tab.active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .pane.active > .pane-head {
+    background: Highlight;
+    color: HighlightText;
+  }
+  .pane-divider {
+    background: ButtonText;
+  }
+}
+
+/* A pane whose folder is away (its drive is unplugged): a quiet note where the tiles were. */
+.pane-away {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--gap);
+  padding: calc(var(--gap) * 4);
+  overflow: auto;
+}
+.pane-away p {
+  margin: 0;
+}
+.pane-away-title {
+  color: var(--text);
+  font-weight: 600;
+}
+.pane-away-path {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.pane-away-hint {
+  color: var(--text-muted);
+  margin-bottom: var(--gap);
+}

@@ -1,0 +1,39 @@
+{
+  "_note": "Shared by src-tauri/src/edit/adjust.rs and src/editor/adjust.ts (each must match within 1).",
+  "constants": {"exposureEv": 2.0, "toneRange": 0.25, "endsRange": 0.15, "tempStops": 0.5, "tintStops": 0.35, "vignetteStops": 1.5, "vignetteStart": 0.35},
+  "adjust": [
+    {"rgb": [128, 64, 32], "recipe": {"brightness": 0.5}, "out": [181, 91, 45]},
+    {"rgb": [128, 64, 32], "recipe": {"contrast": -0.5}, "out": [128, 96, 80]},
+    {"rgb": [200, 100, 50], "recipe": {"saturation": -1}, "out": [118, 118, 118]},
+    {"rgb": [100, 150, 200], "recipe": {"warmth": 1}, "out": [114, 146, 166]},
+    {"rgb": [100, 150, 200], "recipe": {"warmth": -1}, "out": [86, 152, 237]},
+    {"rgb": [0, 0, 0], "recipe": {"warmth": 1}, "out": [0, 0, 0]},
+    {"rgb": [255, 255, 255], "recipe": {"warmth": -1}, "out": [222, 255, 255]},
+    {"rgb": [10, 240, 128], "recipe": {"brightness": -1, "contrast": 1, "saturation": 0.5, "warmth": -0.5}, "out": [0, 143, 0]},
+    {"rgb": [90, 120, 160], "recipe": {"exposure": 0.5}, "out": [125, 165, 218]},
+    {"rgb": [90, 120, 160], "recipe": {"exposure": -0.75}, "out": [53, 73, 99]},
+    {"rgb": [128, 128, 128], "recipe": {"tint": 1}, "out": [138, 124, 138]},
+    {"rgb": [128, 128, 128], "recipe": {"tint": -0.6, "warmth": 0.3}, "out": [127, 129, 115]},
+    {"rgb": [60, 60, 60], "recipe": {"shadows": 1}, "out": [119, 119, 119]},
+    {"rgb": [210, 200, 190], "recipe": {"highlights": -1}, "out": [154, 144, 134]},
+    {"rgb": [30, 80, 200], "recipe": {"highlights": 0.6, "shadows": -0.4}, "out": [21, 71, 191]},
+    {"rgb": [0, 0, 0], "recipe": {"blacks": 1}, "out": [33, 33, 33]},
+    {"rgb": [5, 10, 20], "recipe": {"blacks": -1}, "out": [0, 0, 0]},
+    {"rgb": [220, 220, 220], "recipe": {"whites": 1}, "out": [255, 255, 255]},
+    {"rgb": [240, 230, 200], "recipe": {"whites": -1}, "out": [209, 200, 174]},
+    {"rgb": [140, 120, 110], "recipe": {"vibrance": 1}, "out": [155, 117, 98]},
+    {"rgb": [250, 30, 20], "recipe": {"vibrance": 1}, "out": [255, 25, 15]},
+    {"rgb": [140, 120, 110], "recipe": {"vibrance": -1}, "out": [125, 123, 122]},
+    {"rgb": [77, 150, 33], "recipe": {"exposure": 0.2, "brightness": 0.1, "contrast": 0.3, "highlights": -0.5, "shadows": 0.4, "whites": 0.2, "blacks": -0.2, "warmth": 0.25, "tint": -0.15, "vibrance": 0.3, "saturation": -0.2}, "out": [78, 179, 10]},
+    {"rgb": [255, 0, 128], "recipe": {"exposure": 1, "contrast": -1}, "out": [128, 128, 128]}
+  ],
+  "vignette": [
+    {"q": [0.5, 0.5], "amount": -1, "gain": 1.000000},
+    {"q": [0, 0], "amount": -1, "gain": 0.353553},
+    {"q": [1, 1], "amount": 1, "gain": 2.828427},
+    {"q": [0, 0.5], "amount": -0.5, "gain": 0.742062},
+    {"q": [0.2, 0.8], "amount": 0.7, "gain": 1.271468},
+    {"q": [0.75, 0.6], "amount": -1, "gain": 0.993246},
+    {"q": [0.9, 0.1], "amount": 0.3, "gain": 1.273154}
+  ]
+}

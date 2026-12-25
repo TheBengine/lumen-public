@@ -1,0 +1,49 @@
+/* Settings > Places. Same tokens as the other sections: no cards, rows parted by a 1px --surface
+   rule (as in the file history), names in --text and full paths in --text-muted. */
+.settings-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+.settings-pins {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.settings-pin {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--gap) * 2);
+  min-height: 38px;
+  padding: 4px 0;
+}
+.settings-pin + .settings-pin {
+  border-top: 1px solid var(--surface);
+}
+.settings-pin-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+/* The whole path, wrapped where it has to be: it is what tells two "Photos" apart. */
+.settings-pin-path {
+  color: var(--text-muted);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+.settings-ask {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap);
+}
+.settings-ask-text {
+  flex: 1 1 100%;
+}
+.settings-pin .btn {
+  flex: none;
+}

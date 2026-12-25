@@ -1,0 +1,5 @@
+[env]
+# With an explicit generator, cmake-rs stops replacing CMAKE_<LANG>_FLAGS_RELEASE with
+# unoptimized cc flags (it only does that when it picks the VS generator itself), so CMake's
+# default /O2 /Ob2 applies to libjpeg-turbo (turbojpeg-sys). build.rs sets libjxl's flags itself.
+CMAKE_GENERATOR = "Visual Studio 17 2022"

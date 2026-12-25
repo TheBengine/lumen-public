@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Lumen</title>
+  <rect x="27" y="27" width="458" height="458" rx="106" fill="#17171a" stroke="#3e4657" stroke-width="10"/>
+  <path d="M154 147v179a34 34 0 0 0 34 34h176" fill="none" stroke="#8fb3ff" stroke-width="54" stroke-linecap="round"/>
+  <path d="M317 119c11 48 25 62 74 74-49 12-63 26-74 74-11-48-25-62-74-74 49-12 63-26 74-74z"
+    fill="#ececf0" stroke="#ececf0" stroke-width="10" stroke-linejoin="round"/>
+</svg>

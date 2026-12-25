@@ -1,0 +1,492 @@
+/* App shell: start-up, notifications, settings, command palette, start screen, narrow windows,
+   Windows contrast themes. Same tokens and rules as app.css (DESIGN.md). */
+
+/* Before the first screen is decided only the background shows (no start-screen flash). */
+.app.booting {
+  background: var(--bg);
+}
+
+/* Chrome text never turns into a page selection (Ctrl+A, drags across labels). */
+.topbar,
+.markbar,
+.start-head,
+.toast-region,
+.settings-nav,
+.viewer-overlay,
+.editor-bar {
+  user-select: none;
+}
+
+/* ---- Notifications: one stack, bottom centre, above every screen (viewer included) ---- */
+.toast-region {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 50;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--gap);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--gap) * 2);
+  max-width: min(640px, calc(100vw - 32px));
+  min-height: 40px;
+  padding: 6px 6px 6px 14px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+  pointer-events: auto;
+}
+.toast.error .toast-text {
+  color: var(--danger);
+}
+.toast-text {
+  overflow-wrap: anywhere;
+}
+.toast-failure {
+  color: var(--danger);
+}
+.toast .btn {
+  flex: none;
+  background: var(--surface);
+}
+.toast .btn:hover:not(:disabled) {
+  background: #2c2c31;
+}
+.toast-close {
+  color: var(--text-muted);
+}
+
+/* ---- Settings (Ctrl+,): a section list on the left, labelled rows on the right ---- */
+.dialog.settings {
+  width: min(720px, calc(100vw - 32px));
+  height: min(560px, calc(100vh - 64px));
+}
+.settings-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: calc(var(--gap) * 3);
+}
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-tab {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  text-align: left;
+  cursor: pointer;
+}
+.settings-tab:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+.settings-tab[aria-current="page"] {
+  background: var(--surface);
+  color: var(--accent);
+}
+.settings-panel {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--gap) * 3);
+}
+.settings-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 0.8fr) minmax(0, 1.2fr);
+  gap: calc(var(--gap) * 2);
+  align-items: start;
+}
+.settings-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.92em;
+}
+.settings-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--gap) * 2);
+  min-height: 30px;
+}
+.settings-radios {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.settings-check {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  min-height: 28px;
+  cursor: pointer;
+}
+.settings-check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+.settings-field .search {
+  width: min(260px, 100%);
+  background: var(--surface);
+}
+.settings-error {
+  margin: 0;
+  color: var(--danger);
+}
+.settings-size {
+  min-width: 72px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Command palette (Ctrl+K) ---- */
+.dialog.palette {
+  width: min(600px, calc(100vw - 32px));
+  max-height: min(520px, calc(100vh - 64px));
+  align-self: flex-start;
+  margin-top: 12vh;
+}
+.palette-input.search {
+  width: 100%;
+  height: 36px;
+  background: var(--surface);
+}
+.palette-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  min-height: 0;
+}
+.palette-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "title hint" "group hint";
+  column-gap: calc(var(--gap) * 2);
+  align-items: center;
+  min-height: 36px;
+  padding: 3px 10px;
+  border-radius: calc(var(--radius) - 2px);
+  cursor: pointer;
+}
+.palette-item.active {
+  background: #2c2c31;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.palette-title {
+  grid-area: title;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-group {
+  grid-area: group;
+  color: var(--text-muted);
+  font-size: 0.85em;
+}
+.palette-hint {
+  grid-area: hint;
+  max-width: 240px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 0.92em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-empty {
+  padding: 8px 10px;
+  color: var(--text-muted);
+}
+
+/* ---- Start screen: places and recent folders ---- */
+.start {
+  align-content: start;
+  padding-top: max(calc(var(--gap) * 4), 10vh);
+}
+.start-head {
+  display: grid;
+  gap: var(--gap);
+  justify-items: center;
+  text-align: center;
+}
+.start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--gap);
+}
+.start-section {
+  width: min(640px, 100%);
+}
+.start-section h2 {
+  margin: 0 0 var(--gap);
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+/* Named apart from the sidebar's .places / .place (app.css): sharing the names gave each list
+   the other one's layout. */
+.start-places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.start-place {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap);
+  height: 32px;
+  max-width: 260px;
+  padding: 0 12px 0 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.start-place span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.start-place:hover {
+  background: var(--surface-2);
+}
+.recent-list {
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--surface);
+  border-radius: var(--radius);
+}
+.recent-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.recent-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--gap) * 2);
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.recent-open:hover {
+  background: var(--surface-2);
+}
+.recent-name {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-parent {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-row.missing .recent-name {
+  color: var(--text-muted);
+}
+.recent-forget {
+  flex: none;
+  background: transparent;
+  color: var(--text-muted);
+}
+.recent-forget:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* ---- Narrow windows (Windows Snap halves: 640-768 px; minimum 520 px) ---- */
+@media (max-width: 760px) {
+  /* The info panel lies over the picture instead of squeezing it. */
+  .viewer.with-info .image-view,
+  .viewer.with-info .compare-view,
+  .viewer.with-info .viewer-overlay {
+    right: 0;
+  }
+  .info-panel {
+    width: min(320px, 85vw);
+  }
+  .app-main.editor {
+    grid-template-columns: minmax(0, 1fr) clamp(240px, 34vw, 320px);
+  }
+  .search {
+    width: clamp(120px, 30vw, 200px);
+  }
+  .size-slider span {
+    display: none;
+  }
+  .shortcut-groups {
+    columns: 1;
+  }
+  .settings-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .settings-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .settings-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}
+
+/* ---- Windows contrast themes: edges and states the dark palette shows by value steps ---- */
+@media (forced-colors: active) {
+  .btn,
+  .chip,
+  .select,
+  .search,
+  .crumb,
+  .menu,
+  .dialog,
+  .toast,
+  .place,
+  .start-place,
+  .recent-open,
+  .settings-tab,
+  .palette-item {
+    border: 1px solid ButtonText;
+  }
+  .btn[aria-pressed="true"],
+  .chip[aria-pressed="true"],
+  .settings-tab[aria-current="page"],
+  .palette-item.active {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .tile.selected,
+  .tile.marked,
+  .film-item.current,
+  .compare-pane.active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  /* Marked differs from selected by a second, inner ring. */
+  .tile.marked .tile-art {
+    outline: 2px solid HighlightText;
+    outline-offset: -5px;
+  }
+  .icon-svg,
+  .btn svg {
+    stroke: currentColor;
+  }
+  /* Pictures and video keep their own colours. */
+  .tile img,
+  .viewer img,
+  .viewer video,
+  .compare-pane img,
+  .film-thumb,
+  .folder-mosaic img {
+    forced-color-adjust: none;
+  }
+}
+.start .recent-forget {
+  height: 30px;
+  padding: 0;
+}
+
+/* ---- Address bar (Ctrl+L): the breadcrumb as a path field with folder suggestions ---- */
+.address {
+  position: relative;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.address-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+}
+.address-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  max-height: 340px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.address-option {
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: calc(var(--radius) - 2px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.address-option:hover {
+  background: #2c2c31;
+}
+.address-option.active {
+  background: #2c2c31;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+@media (forced-colors: active) {
+  .address-input,
+  .address-list {
+    border: 1px solid ButtonText;
+  }
+  .address-option.active {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}

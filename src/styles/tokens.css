@@ -1,0 +1,20 @@
+:root {
+  /* Windows' text size, 1 = 100 % (set by src/app/textScale.ts, at most 1.5). */
+  --text-scale: 1;
+  --bg: #0e0e0f;
+  --surface: #17171a;
+  --surface-2: #222226;
+  --text: #ececf0;
+  --text-muted: #a3a3ad;
+  --accent: #8fb3ff;
+  --danger: #ff8a80;
+  /* Unplayed waveform columns: a graphic, 3:1 against --bg. */
+  --wave-rest: #5d5d66;
+  --radius: 6px;
+  --gap: 6px;
+  --tile-0: 120px;
+  --tile-1: 170px;
+  --tile-2: 240px;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  color-scheme: dark;
+}

@@ -1,0 +1,261 @@
+/* File operations added in round 2 (DESIGN.md "File operations"). Tokens only. */
+
+/* Running file job: bottom left, above the toast line. */
+.file-jobs {
+  position: fixed;
+  left: 16px;
+  bottom: 72px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(440px, calc(100vw - 32px));
+  padding: 8px 8px 10px 14px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+}
+/* The job's one announcement for screen readers (not shown). */
+.file-jobs-announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.file-jobs-row {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--gap) * 2);
+}
+.file-jobs-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-jobs-waiting {
+  color: var(--text-muted);
+}
+.file-jobs-cancel {
+  background: var(--surface);
+}
+.file-jobs-bar {
+  height: 4px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.file-jobs-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--text-muted);
+  transition: width 120ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .file-jobs-bar > span {
+    transition: none;
+  }
+}
+
+/* "Don't ask again" in the delete question. */
+.recycle-dialog .dialog-check {
+  margin-top: calc(var(--gap) * 2);
+}
+
+/* A whole group of duplicates ticked: every copy would go. */
+.dup-warning {
+  color: var(--danger);
+}
+
+/* "Move to new folder…": one name field. */
+.new-folder-dialog {
+  width: min(420px, calc(100vw - 32px));
+}
+.new-folder-dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--gap) * 2);
+}
+.dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.dialog-field input {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--surface);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.dialog-field input:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 0;
+  border-color: var(--accent);
+}
+.dialog-error {
+  color: var(--danger);
+}
+
+/* Conflict question: both files side by side. The larger or newer value is in --text, the
+   other muted; no colours or badges. */
+.conflict-compare {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.conflict-compare th,
+.conflict-compare td {
+  padding: 3px 12px 3px 0;
+  text-align: left;
+  font-weight: 400;
+  color: var(--text);
+}
+.conflict-compare thead th,
+.conflict-compare tbody th {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.conflict-compare td.weaker {
+  color: var(--text-muted);
+}
+.conflict-rules {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap);
+  padding-top: calc(var(--gap) * 2);
+  border-top: 1px solid var(--surface);
+}
+.conflict-rules .dialog-text {
+  margin-right: auto;
+  font-size: 12px;
+}
+
+/* Rename many: the formats the chips do not show. */
+.rename-formats {
+  font-size: 12px;
+}
+
+/* Duplicate finder: the Keep rule. */
+.dup-keep {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  color: var(--text-muted);
+}
+.dup-keep select {
+  min-height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--surface);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+/* File history: one quiet row per batch, the Undo / Redo button on the row it acts on. */
+.history-dialog {
+  width: min(560px, calc(100vw - 32px));
+}
+.history-list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(420px, 60vh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--gap) * 2);
+  min-height: 32px;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--surface);
+}
+.history-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history-time {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.history-row.undone .history-label {
+  color: var(--text-muted);
+}
+
+/* Quick folders as drop targets above the grid. Slots are 28px, on --surface; the drop-target
+   outline is the shared one (.drop-over). */
+.quick-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  min-height: 36px;
+  padding: 4px var(--gap);
+  border-bottom: 1px solid var(--surface);
+}
+.quick-strip-label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.quick-slots {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  list-style: none;
+}
+.quick-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+  min-height: 28px;
+  padding: 0 10px 0 6px;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.quick-slot:hover {
+  background: var(--surface-2);
+}
+.quick-slot:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 0;
+}
+.quick-slot.drop-over {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.quick-slot-key {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.quick-slot-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
