@@ -3,7 +3,7 @@
 A fast, calm viewer and editor for pictures, video and sound on Windows.
 
 - **Browse** folders as a thumbnail grid, in tabs or two folders side by side.
-- **View** JPEG, PNG, WEBP, GIF, BMP, AVIF, HEIC and JPEG XL pictures, and play video and audio. Every picture opens with all of it on screen.
+- **View** JPEG, PNG, WEBP, GIF, BMP, AVIF, HEIC and JPEG XL pictures, and play video and audio. Every picture opens with all of it on screen. Holding an arrow key flips through large photos without waiting: each one shows at a lower resolution first and sharpens where you stop.
 - **Continue watching** films you left partway, from the start screen. Subtitles (SRT, VTT, ASS and SSA) are found next to the film or in its `Subs` folder, and the sound language you picked last is remembered.
 - **Edit** pictures: crop, straighten, rotate, light and colour, for one picture or many. The original is not overwritten unless you ask for it. JPEGs can be cropped and rotated without re-encoding.
 - **Edit** video and sound: trim, cut and save a copy.

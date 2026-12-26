@@ -79,6 +79,15 @@ export function viewUrl(path: string, edge: number, version: number, full = fals
   return url;
 }
 
+/**
+ * The small preview of a photo shown while the user flips (`quick=1` in image_view.rs). 404 when the
+ * picture itself is as cheap (small files, animations).
+ */
+export function quickUrl(path: string, version: number, page = 0): string {
+  const url = `${BASE}/view/${encodeURIComponent(path)}?quick=1&v=${version}`;
+  return page > 0 ? `${url}&page=${page}` : url;
+}
+
 /** Frame `index` (0 = first) of an animated GIF, WebP or APNG, composited, as PNG. */
 export function animationFrameUrl(path: string, version: number, index: number): string {
   return `${BASE}/view/${encodeURIComponent(path)}?v=${version}&frame=${index}`;

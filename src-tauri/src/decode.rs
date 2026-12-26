@@ -53,6 +53,11 @@ pub fn decode_page_for_display(path: &Path, max_edge: u32, page: u32) -> Result<
     decode_fit(path, max_edge, FilterType::Lanczos3, page)
 }
 
+/// Page `page` for a quick look: the fast filter of the thumbnails, at a larger edge.
+pub fn decode_page_quick(path: &Path, max_edge: u32, page: u32) -> Result<RgbaImage, MediaError> {
+    decode_fit(path, max_edge, FilterType::Bilinear, page)
+}
+
 fn decode_fit(path: &Path, max_edge: u32, filter: FilterType, page: u32) -> Result<RgbaImage, MediaError> {
     let (img, orientation) = decode_guarded(path, max_edge, page)?;
     let img = shrink_to_fit(img, max_edge, filter)?;
@@ -217,10 +222,15 @@ fn decode_jpeg_turbo(bytes: &[u8], target: u32) -> Result<Option<RgbaImage>, Med
     }
     let long = header.width.max(header.height);
     // The smallest scale whose long edge is still >= target.
-    let scale = (1..=8)
-        .map(|n| ScalingFactor::new(n, 8))
-        .find(|s| s.scale(long) as u64 >= target as u64)
-        .unwrap_or(ScalingFactor::ONE);
+    let eighths = (1..8).find(|&n| ScalingFactor::new(n, 8).scale(long) as u64 >= target as u64).unwrap_or(8);
+    if matches!(eighths, 1 | 2 | 4 | 8) && jpeg_is_whole(bytes) {
+        // The same pixels from Windows' faster build; whatever it does not take goes on below.
+        // Windows fills in what a cut-off file lacks without a word, so those go on below too.
+        if let Ok(Some(img)) = crate::wic::decode_jpeg(bytes, eighths) {
+            return Ok(Some(img));
+        }
+    }
+    let scale = if eighths == 8 { ScalingFactor::ONE } else { ScalingFactor::new(eighths, 8) };
     dec.set_scaling_factor(scale).map_err(err)?;
     let (w, h) = (scale.scale(header.width), scale.scale(header.height));
     // DCT scaling keeps a thumbnail of a huge photo small; only a full-size decode needs the guard.
@@ -230,6 +240,26 @@ fn decode_jpeg_turbo(bytes: &[u8], target: u32) -> Result<Option<RgbaImage>, Med
     RgbaImage::from_raw(w as u32, h as u32, image.pixels)
         .map(Some)
         .ok_or_else(|| MediaError::Decode("jpeg: bad dimensions".into()))
+}
+
+/// Whether the picture data runs to its end marker (a download that stopped halfway has none).
+/// Anything may follow the marker: phones put a short film there.
+fn jpeg_is_whole(bytes: &[u8]) -> bool {
+    // Step over the segments before the picture data: an embedded thumbnail has its own end marker.
+    let mut at = 2;
+    loop {
+        match bytes.get(at..at + 4) {
+            Some(&[0xff, 0xff, ..]) => at += 1, // fill byte
+            Some(&[0xff, marker, hi, lo]) => {
+                at += 2 + u16::from_be_bytes([hi, lo]) as usize;
+                if marker == 0xda {
+                    break;
+                }
+            }
+            _ => return false,
+        }
+    }
+    bytes.get(at..).is_some_and(|data| data.windows(2).any(|p| p == [0xff, 0xd9]))
 }
 
 fn decode_jpeg_pure(bytes: &[u8], target: u32, orientation: u32) -> Result<(RgbaImage, u32), MediaError> {
@@ -371,13 +401,46 @@ pub(crate) fn shrink_to_fit(img: RgbaImage, max_edge: u32, filter: FilterType) -
     let nh = ((h as f64 * scale).round() as u32).clamp(1, max_edge);
     let src = Image::from_vec_u8(w, h, img.into_raw(), PixelType::U8x4)
         .map_err(|e| MediaError::Decode(format!("resize: {e}")))?;
-    let mut dst = Image::new(nw, nh, PixelType::U8x4);
-    let opts = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(filter));
-    Resizer::new()
-        .resize(&src, &mut dst, &opts)
-        .map_err(|e| MediaError::Decode(format!("resize: {e}")))?;
-    RgbaImage::from_raw(nw, nh, dst.into_vec())
-        .ok_or_else(|| MediaError::Decode("resize: bad dimensions".into()))
+    let mut opts = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(filter));
+    if src.buffer().chunks_exact(4).all(|p| p[3] == 255) {
+        // Nothing to weigh the colours by: a third of the work less.
+        opts = opts.use_alpha(false);
+    }
+    let mut dst = vec![0u8; nw as usize * nh as usize * 4];
+    let bands = if w as u64 * h as u64 >= SPLIT_PIXELS { RESIZE_THREADS.min(nh) } else { 1 };
+    resize_in_bands(&src, &mut dst, (nw, nh), &opts, bands)?;
+    RgbaImage::from_raw(nw, nh, dst).ok_or_else(|| MediaError::Decode("resize: bad dimensions".into()))
+}
+
+/// From this many pixels on, a resize is shared between [`RESIZE_THREADS`] threads.
+const SPLIT_PIXELS: u64 = 4_000_000;
+const RESIZE_THREADS: u32 = 4;
+
+/// Resizes `src` into `dst` (`nw` x `nh` RGBA), each band of rows on its own thread. The filter
+/// reads past a band's edge into the whole source, so there are no seams.
+fn resize_in_bands(src: &Image, dst: &mut [u8], (nw, nh): (u32, u32), opts: &ResizeOptions, bands: u32) -> Result<(), MediaError> {
+    let (w, h) = (src.width() as f64, src.height() as f64);
+    let rows = nh.div_ceil(bands.max(1));
+    let one = &|i: usize, part: &mut [u8]| -> Result<(), MediaError> {
+        let first = i as u32 * rows;
+        let count = rows.min(nh - first);
+        let top = first as f64 * h / nh as f64;
+        let height = (count as f64 * h / nh as f64).min(h - top);
+        let mut out = Image::from_slice_u8(nw, count, part, PixelType::U8x4).map_err(|e| MediaError::Decode(format!("resize: {e}")))?;
+        Resizer::new()
+            .resize(src, &mut out, &opts.crop(0.0, top, w, height))
+            .map_err(|e| MediaError::Decode(format!("resize: {e}")))
+    };
+    let mut parts = dst.chunks_mut(nw as usize * rows as usize * 4).enumerate();
+    let Some((i, part)) = parts.next() else { return Ok(()) };
+    std::thread::scope(|s| {
+        let others: Vec<_> = parts.map(|(i, part)| s.spawn(move || one(i, part))).collect();
+        let mut result = one(i, part);
+        for t in others {
+            result = result.and(t.join().unwrap_or_else(|_| Err(MediaError::Decode("resize: a thread panicked".into()))));
+        }
+        result
+    })
 }
 
 /// Applies an EXIF orientation value (1-8) so the result displays upright. Other values are a no-op.
@@ -398,6 +461,10 @@ pub(crate) fn apply_orientation(img: RgbaImage, orientation: u32) -> RgbaImage {
 pub fn encode_jpeg(img: &RgbaImage, quality: u8, bg: [u8; 3]) -> Vec<u8> {
     // Opaque images (nearly all photos) go to the encoder as they are: no flattening pass.
     if img.as_raw().chunks_exact(4).all(|p| p[3] == 255) {
+        match crate::wic::encode_jpeg(img, quality) {
+            Ok(bytes) => return bytes,
+            Err(e) => eprintln!("lumen: Windows could not encode a {}x{} image ({e:?})", img.width(), img.height()),
+        }
         let (w, h) = (img.width() as usize, img.height() as usize);
         let image = turbojpeg::Image { pixels: img.as_raw().as_slice(), width: w, pitch: w * 4, height: h, format: turbojpeg::PixelFormat::RGBA };
         match turbojpeg::compress(image, quality as i32, turbojpeg::Subsamp::Sub2x2) {
@@ -444,6 +511,89 @@ mod tests {
                 if x < w / 2 { 255 } else { 128 },
             ])
         })
+    }
+
+    /// Photo-like enough for a codec test: no two rows alike, opaque.
+    fn opaque(w: u32, h: u32) -> RgbaImage {
+        let mut img = pattern(w, h);
+        img.pixels_mut().for_each(|p| p[3] = 255);
+        img
+    }
+
+    fn turbo_scaled(bytes: &[u8], eighths: usize) -> RgbaImage {
+        use turbojpeg::{Image, PixelFormat, ScalingFactor};
+        let mut dec = turbojpeg::Decompressor::new().unwrap();
+        let header = dec.read_header(bytes).unwrap();
+        let scale = if eighths == 8 { ScalingFactor::ONE } else { ScalingFactor::new(eighths, 8) };
+        dec.set_scaling_factor(scale).unwrap();
+        let (w, h) = (scale.scale(header.width), scale.scale(header.height));
+        let mut image = Image { pixels: vec![0u8; w * h * 4], width: w, pitch: w * 4, height: h, format: PixelFormat::RGBA };
+        dec.decompress(bytes, image.as_deref_mut()).unwrap();
+        RgbaImage::from_raw(w as u32, h as u32, image.pixels).unwrap()
+    }
+
+    /// Different Windows versions may round a value the other way; nobody can see that.
+    fn assert_same_picture(a: &RgbaImage, b: &RgbaImage, what: &str) {
+        assert_eq!(a.dimensions(), b.dimensions(), "{what}");
+        let worst = a.as_raw().iter().zip(b.as_raw()).map(|(x, y)| x.abs_diff(*y)).max().unwrap();
+        assert!(worst <= 2, "{what}: differs by {worst}");
+    }
+
+    #[test]
+    fn windows_decodes_jpegs_to_the_same_pixels() {
+        let img = opaque(1003, 667);
+        for (name, subsamp) in [("4:2:0", turbojpeg::Subsamp::Sub2x2), ("4:4:4", turbojpeg::Subsamp::None), ("grey", turbojpeg::Subsamp::Gray)] {
+            let image = turbojpeg::Image { pixels: img.as_raw().as_slice(), width: 1003, pitch: 1003 * 4, height: 667, format: turbojpeg::PixelFormat::RGBA };
+            let bytes = turbojpeg::compress(image, 90, subsamp).unwrap().to_vec();
+            for eighths in [1, 2, 4, 8] {
+                let ours = crate::wic::decode_jpeg(&bytes, eighths).unwrap().expect("taken by Windows");
+                assert_same_picture(&ours, &turbo_scaled(&bytes, eighths), &format!("{name} at {eighths}/8"));
+            }
+        }
+    }
+
+    #[test]
+    fn windows_encodes_jpegs_like_libjpeg_turbo() {
+        let img = opaque(1003, 667);
+        let image = turbojpeg::Image { pixels: img.as_raw().as_slice(), width: 1003, pitch: 1003 * 4, height: 667, format: turbojpeg::PixelFormat::RGBA };
+        for quality in [80u8, 90, 95] {
+            let ours = crate::wic::encode_jpeg(&img, quality).unwrap();
+            let turbo = turbojpeg::compress(image, quality as i32, turbojpeg::Subsamp::Sub2x2).unwrap().to_vec();
+            assert_same_picture(&turbo_scaled(&ours, 8), &turbo_scaled(&turbo, 8), &format!("quality {quality}"));
+            assert!(ours.len().abs_diff(turbo.len()) * 20 < turbo.len(), "{} and {} bytes", ours.len(), turbo.len());
+        }
+    }
+
+    #[test]
+    fn a_cut_off_jpeg_is_not_left_to_windows() {
+        assert!(crate::wic::decode_jpeg(b"not a jpeg", 8).is_err());
+        let whole = jpeg_bytes(800, 600);
+        assert!(jpeg_is_whole(&whole));
+        assert!(jpeg_is_whole(&[&whole[..], b"a film after the photo"].concat()));
+        assert!(!jpeg_is_whole(&whole[..whole.len() / 2]));
+        assert!(!jpeg_is_whole(&whole[..20]));
+        assert!(!jpeg_is_whole(b""));
+        // The end marker of an embedded thumbnail is not the photo's.
+        let thumb = [&[0xff, 0xd8, 0xff, 0xe1, 0, 6, 0xff, 0xd9, 0, 0][..], &whole[2..whole.len() / 2]].concat();
+        assert!(!jpeg_is_whole(&thumb));
+    }
+
+    #[test]
+    fn a_resize_shared_between_threads_has_no_seams() {
+        let img = pattern(1501, 1103);
+        let src = Image::from_vec_u8(1501, 1103, img.into_raw(), PixelType::U8x4).unwrap();
+        for filter in [FilterType::Lanczos3, FilterType::Bilinear] {
+            let opts = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(filter));
+            let size = (640u32, 470u32);
+            let mut whole = vec![0u8; 640 * 470 * 4];
+            resize_in_bands(&src, &mut whole, size, &opts, 1).unwrap();
+            for bands in [3, 4, 470] {
+                let mut shared = vec![0u8; whole.len()];
+                resize_in_bands(&src, &mut shared, size, &opts, bands).unwrap();
+                let worst = whole.iter().zip(&shared).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+                assert!(worst <= 1, "{bands} bands differ by {worst}");
+            }
+        }
     }
 
     fn rgb_bytes(img: &RgbaImage) -> Vec<u8> {

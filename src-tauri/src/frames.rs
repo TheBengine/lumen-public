@@ -1,7 +1,7 @@
 //! Seek-bar preview frames: at most one decode per video at a time, and only the newest request
 //! is worth finishing. A request that is overtaken while it waits is dropped before it decodes; an
 //! FFmpeg decode that is overtaken is killed. Videos Media Foundation could not decode are
-//! remembered, so it is not tried again for every frame. No Tauri dependency.
+//! remembered, so it is not tried again for every frame, and so are those FFmpeg reads sooner. No Tauri dependency.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -30,6 +30,8 @@ pub struct FrameJobs {
     slots: Mutex<HashMap<String, Arc<Slot>>>,
     /// (path, modified) of videos Media Foundation could not decode.
     mf_failed: Mutex<HashSet<(String, i64)>>,
+    /// (path, modified) of the videos asked about: whether FFmpeg reads their frames sooner.
+    ffmpeg_first: Mutex<HashMap<(String, i64), bool>>,
 }
 
 impl FrameJobs {
@@ -54,6 +56,18 @@ impl FrameJobs {
     /// Whether Media Foundation already failed on this version of `path`.
     pub fn mf_failed(&self, path: &Path, modified_ms: i64) -> bool {
         lock(&self.mf_failed).contains(&(path_key(path), modified_ms))
+    }
+
+    /// Whether FFmpeg goes first on this version of `path`; `find_out` is asked once.
+    pub fn ffmpeg_first(&self, path: &Path, modified_ms: i64, find_out: impl FnOnce() -> bool) -> bool {
+        let key = (path_key(path), modified_ms);
+        if let Some(&known) = lock(&self.ffmpeg_first).get(&key) {
+            return known;
+        }
+        // Not under the lock: opening a video takes a while.
+        let first = find_out();
+        lock(&self.ffmpeg_first).insert(key, first);
+        first
     }
 
     pub fn set_mf_failed(&self, path: &Path, modified_ms: i64) {
@@ -113,6 +127,9 @@ mod tests {
         let jobs = FrameJobs::new();
         let path = Path::new("C:\\v\\movie.mkv");
         assert!(!jobs.mf_failed(path, 5));
+        assert!(jobs.ffmpeg_first(path, 5, || true));
+        assert!(jobs.ffmpeg_first(path, 5, || panic!("already known")));
+        assert!(!jobs.ffmpeg_first(path, 6, || false));
         jobs.set_mf_failed(path, 5);
         assert!(jobs.mf_failed(Path::new("c:/v/movie.MKV"), 5));
         // A changed file is tried again.

@@ -1255,7 +1255,11 @@ pub fn key_frame_jpeg(path: &Path, seconds: f64, width: u32, cancelled: &dyn Fn(
 }
 
 fn frame_jpeg_from(path: &Path, seconds: f64, width: u32, key_frame: bool, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, TranscodeError> {
-    let mut args = if key_frame { os(&["-noaccurate_seek"]) } else { Vec::new() };
+    // -copyts: otherwise the key frame gets a time before zero and ffmpeg drops it and all that
+    // follows, decoding them one by one, until `seconds`. One thread: more of them only start on
+    // the frames after the key frame. (`-skip_frame nokey` is as fast, but gives a later key frame,
+    // 20 s off, in HEVC with more than 128 frames between them.)
+    let mut args = if key_frame { os(&["-copyts", "-threads", "1", "-noaccurate_seek"]) } else { Vec::new() };
     args.extend(os(&["-ss", &format!("{:.3}", seconds.max(0.0)), "-i"]));
     args.push(path.as_os_str().to_owned());
     if let Some(hdr) = video_hdr(path) {
@@ -2498,6 +2502,21 @@ Content-Length: {}
         }
         // Still stopped when it is no longer wanted.
         assert!(matches!(frame_jpeg(&clips.pq, 0.5, 240, &|| true), Err(TranscodeError::Cancelled)));
+    }
+
+    #[test]
+    fn a_key_frame_preview_stops_at_the_key_frame() {
+        if !available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        // One key frame, at the start, which is black; white from second 4 on.
+        let src = dir.path().join("fade.mp4");
+        let args: Vec<OsString> = ["-f", "lavfi", "-i", "color=white:s=64x64:r=24:d=8,fade=in:0:96", "-c:v", "libx264", "-g", "250", "-sc_threshold", "0", "-pix_fmt", "yuv420p", s(&src)].iter().map(OsString::from).collect();
+        run_ffmpeg(&args, Some(8.0), &AtomicBool::new(false), &|_| {}).unwrap();
+        let level = |jpeg: Vec<u8>| image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap().to_luma8().get_pixel(16, 16)[0];
+        assert!(level(key_frame_jpeg(&src, 7.0, 32, &|| false).unwrap()) < 40);
+        assert!(level(frame_jpeg(&src, 7.0, 32, &|| false).unwrap()) > 200);
     }
 
     #[test]

@@ -293,6 +293,102 @@ fn decode_inner(factory: &IWICImagingFactory, frame: &IWICBitmapFrameDecode, ext
     }
 }
 
+/// A JPEG through Windows' decoder at `eighths`/8 of its size (Windows scales by 1, 2, 4 and 8
+/// eighths). It is libjpeg-turbo with its SIMD code, so the pixels are exactly those of our own
+/// build without it, sooner. `None` when Windows cannot do it that way (CMYK, another scale).
+pub(crate) fn decode_jpeg(bytes: &[u8], eighths: usize) -> Result<Option<RgbaImage>, MediaError> {
+    ensure_com();
+    let wic = |e: windows::core::Error| map_wic_error(e.code().0, "jpg");
+    unsafe {
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).map_err(wic)?;
+        let stream = factory.CreateStream().map_err(wic)?;
+        // The stream reads `bytes` in place; it does not outlive this call.
+        stream.InitializeFromMemory(bytes).map_err(wic)?;
+        let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).map_err(wic)?;
+        let frame = decoder.GetFrame(0).map_err(wic)?;
+        let format = frame.GetPixelFormat().map_err(wic)?;
+        let channels = match format {
+            f if f == GUID_WICPixelFormat24bppBGR => 3,
+            f if f == GUID_WICPixelFormat8bppGray => 1,
+            _ => return Ok(None),
+        };
+        let (mut fw, mut fh) = (0u32, 0u32);
+        frame.GetSize(&mut fw, &mut fh).map_err(wic)?;
+        check_dimensions(fw as u64, fh as u64)?;
+        let scaled = |v: u32| (v as u64 * eighths as u64).div_ceil(8) as u32;
+        let (w, h) = (scaled(fw), scaled(fh));
+        let transform: IWICBitmapSourceTransform = frame.cast().map_err(wic)?;
+        let (mut cw, mut ch) = (w, h);
+        transform.GetClosestSize(&mut cw, &mut ch).map_err(wic)?;
+        if (cw, ch) != (w, h) {
+            return Ok(None);
+        }
+        let _one_at_a_time = crate::decode::large_decode_guard(w as u64, h as u64);
+        let stride = w * channels;
+        let mut raw = vec![0u8; stride as usize * h as usize];
+        transform.CopyPixels(std::ptr::null(), w, h, &format, WICBitmapTransformRotate0, stride, &mut raw).map_err(wic)?;
+        let mut out = vec![255u8; w as usize * h as usize * 4];
+        if channels == 3 {
+            for (o, p) in out.chunks_exact_mut(4).zip(raw.chunks_exact(3)) {
+                (o[0], o[1], o[2]) = (p[2], p[1], p[0]);
+            }
+        } else {
+            for (o, &g) in out.chunks_exact_mut(4).zip(&raw) {
+                (o[0], o[1], o[2]) = (g, g, g);
+            }
+        }
+        Ok(RgbaImage::from_raw(w, h, out))
+    }
+}
+
+/// The colours of `img` as a 4:2:0 JPEG by Windows' encoder: libjpeg-turbo with its SIMD code, so
+/// the file is the one our own build without it makes, about three times sooner.
+pub(crate) fn encode_jpeg(img: &RgbaImage, quality: u8) -> Result<Vec<u8>, MediaError> {
+    use windows::core::{w, PWSTR};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, IPropertyBag2, PROPBAG2};
+    use windows::Win32::System::Com::{STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET};
+    ensure_com();
+    let wic = |e: windows::core::Error| map_wic_error(e.code().0, "jpg");
+    let (w, h) = img.dimensions();
+    let mut bgr = vec![0u8; w as usize * h as usize * 3];
+    for (o, p) in bgr.chunks_exact_mut(3).zip(img.as_raw().chunks_exact(4)) {
+        (o[0], o[1], o[2]) = (p[2], p[1], p[0]);
+    }
+    unsafe {
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).map_err(wic)?;
+        let stream = CreateStreamOnHGlobal(Default::default(), true).map_err(wic)?;
+        let encoder = factory.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null()).map_err(wic)?;
+        encoder.Initialize(&stream, WICBitmapEncoderNoCache).map_err(wic)?;
+        let (mut frame, mut options) = (None, None::<IPropertyBag2>);
+        encoder.CreateNewFrame(&mut frame, &mut options).map_err(wic)?;
+        let frame = frame.ok_or_else(|| MediaError::Decode("wic: no frame to write".into()))?;
+        if let Some(bag) = &options {
+            let set = |name: windows::core::PCWSTR, value: VARIANT| {
+                let prop = PROPBAG2 { pstrName: PWSTR(name.as_ptr() as *mut u16), ..Default::default() };
+                bag.Write(1, &prop, &value)
+            };
+            set(w!("ImageQuality"), VARIANT::from(quality as f32 / 100.0)).map_err(wic)?;
+            set(w!("JpegYCrCbSubsampling"), VARIANT::from(WICJpegYCrCbSubsampling420.0 as u8)).map_err(wic)?;
+        }
+        frame.Initialize(options.as_ref()).map_err(wic)?;
+        frame.SetSize(w, h).map_err(wic)?;
+        let mut format = GUID_WICPixelFormat24bppBGR;
+        frame.SetPixelFormat(&mut format).map_err(wic)?;
+        frame.WritePixels(h, w * 3, &bgr).map_err(wic)?;
+        frame.Commit().map_err(wic)?;
+        encoder.Commit().map_err(wic)?;
+        let mut stat = STATSTG::default();
+        stream.Stat(&mut stat, STATFLAG_NONAME).map_err(wic)?;
+        let mut out = vec![0u8; stat.cbSize as usize];
+        stream.Seek(0, STREAM_SEEK_SET, None).map_err(wic)?;
+        let mut read = 0u32;
+        stream.Read(out.as_mut_ptr().cast(), out.len() as u32, Some(&mut read)).ok().map_err(wic)?;
+        out.truncate(read as usize);
+        Ok(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

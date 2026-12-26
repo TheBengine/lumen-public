@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { CSSProperties, ReactNode, SyntheticEvent } from "react";
 import { isMediaError } from "../app/messages";
 import type { ImageHeader } from "../lib/api";
-import { thumbUrl } from "../lib/mediaUrl";
+import { quickUrl, thumbUrl } from "../lib/mediaUrl";
 import type { Entry, MediaError } from "../lib/types";
 import { headerOf } from "./imageHeaders";
 import { afterLoadError } from "./imageLayers";
@@ -19,16 +19,16 @@ export interface Picture {
   header: ImageHeader | null;
   /** Size of the picture as shown (before a view rotation): the header's, else a loaded source's. */
   natU: Size | null;
-  /** The thumbnail or the picture is on screen. */
+  /** The thumbnail, the quick preview or the picture is on screen. */
   ready: boolean;
-  /** The picture itself (not only the thumbnail) is on screen. */
+  /** The picture itself (not only a smaller stand-in) is on screen. */
   shown: boolean;
   /** Width in pixels of the fit picture that was loaded (0 until then). */
   sourceW: number;
   failure: MediaError | null;
   /** The zoom went past what the fit picture can show: load the whole image. */
   requestFull(): void;
-  /** The layers: thumbnail, checkerboard, fit picture, full picture; `covered`: a paused animation's frame is shown over them. */
+  /** The layers: thumbnail, quick preview, checkerboard, fit picture, full picture; `covered`: a paused animation's frame is shown over them. */
   layers(style: CSSProperties | null, opts: { pixelated: boolean; checker: CSSProperties | null; covered?: boolean }): ReactNode;
 }
 
@@ -36,8 +36,9 @@ const asError = (e: unknown): MediaError => (isMediaError(e) ? e : { kind: "Io",
 const sizeOf = (img: HTMLImageElement): Size => ({ w: img.naturalWidth, h: img.naturalHeight });
 
 /**
- * One image's picture, as layers: the grid thumbnail at once (cached), then the fit picture from
- * Rust once decoded, then the full resolution when the zoom needs it. Each layer is revealed only
+ * One image's picture, as layers, sharper the longer the photo stays: the grid thumbnail at once
+ * (cached), the quick preview (warmed for the neighbours), the fit picture from Rust once decoded,
+ * then the full resolution when the zoom needs it. Each layer is revealed only
  * after `decode()`, so no frame is ever empty or half drawn. Mount one per file (keyed by path).
  */
 export function usePicture(entry: Entry, defer: boolean, page = 0): Picture {
@@ -46,6 +47,7 @@ export function usePicture(entry: Entry, defer: boolean, page = 0): Picture {
   const [headerError, setHeaderError] = useState<MediaError | null>(null);
   const [go, setGo] = useState(!defer);
   const [thumb, setThumb] = useState<{ nat: Size | null; gone: boolean }>({ nat: null, gone: false });
+  const [quick, setQuick] = useState<{ nat: Size | null; gone: boolean }>({ nat: null, gone: false });
   const [base, setBase] = useState<{ attempt: number; errored: boolean; nat: Size | null }>({ attempt: 0, errored: false, nat: null });
   const [full, setFull] = useState<{ wanted: boolean; shown: boolean; failed: boolean }>({ wanted: false, shown: false, failed: false });
   const [failure, setFailure] = useState<MediaError | null>(null);
@@ -84,7 +86,7 @@ export function usePicture(entry: Entry, defer: boolean, page = 0): Picture {
     }
   }, [base, header, headerError, failure, entry.path]);
 
-  const natU = header ? { w: header.width, h: header.height } : (base.nat ?? thumb.nat);
+  const natU = header ? { w: header.width, h: header.height } : (base.nat ?? quick.nat ?? thumb.nat);
 
   // A layer that goes away stops its fetch (a file the user already flipped past).
   const stopOnUnmount = useCallback((el: HTMLImageElement | null) => {
@@ -102,11 +104,11 @@ export function usePicture(entry: Entry, defer: boolean, page = 0): Picture {
     const hidden: CSSProperties = { ...(style ?? {}), opacity: 0 };
     return (
       <>
-        {!base.nat && !thumb.gone && page === 0 && (
+        {!base.nat && !quick.nat && !thumb.gone && page === 0 && (
           <img
             ref={stopOnUnmount}
             className="picture-layer"
-            src={thumbUrl(entry.path, entry.modifiedMs)}
+            src={thumbUrl(entry.path, entry.modifiedMs, entry.size)}
             alt=""
             aria-hidden="true"
             draggable={false}
@@ -116,7 +118,21 @@ export function usePicture(entry: Entry, defer: boolean, page = 0): Picture {
             style={style && thumb.nat ? style : hidden}
           />
         )}
-        {checker && base.nat && header?.alpha && <div className="picture-checker" style={checker} />}
+        {checker && (base.nat || quick.nat) && header?.alpha && <div className="picture-checker" style={checker} />}
+        {!base.nat && !quick.gone && !failure && (
+          <img
+            ref={stopOnUnmount}
+            className="picture-layer"
+            src={quickUrl(entry.path, entry.modifiedMs, page)}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            onLoad={(e) => reveal(e, (nat) => setQuick({ nat, gone: false }), () => setQuick({ nat: null, gone: true }))}
+            // Only a stand-in: the picture's own request says what is wrong with a file.
+            onError={() => setQuick({ nat: null, gone: true })}
+            style={style && quick.nat ? style : hidden}
+          />
+        )}
         {go && !failure && (
           <img
             ref={stopOnUnmount}
@@ -175,7 +191,7 @@ export function usePicture(entry: Entry, defer: boolean, page = 0): Picture {
   return {
     header,
     natU,
-    ready: !!(thumb.nat || base.nat),
+    ready: !!(thumb.nat || quick.nat || base.nat),
     shown: !!base.nat,
     sourceW: base.nat?.w ?? 0,
     failure,

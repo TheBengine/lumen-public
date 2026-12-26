@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { Entry } from "../lib/types";
+import { quickUrl } from "../lib/mediaUrl";
 import { headerOf } from "./imageHeaders";
 import { imageSrc, previewEdge } from "./imageSource";
 
@@ -23,43 +24,67 @@ export function prefetchFiles(files: Entry[], index: number): Entry[] {
     .filter((f) => f.kind === "image" && !f.online);
 }
 
+/** Quick previews kept ready in the direction the user flips, and behind (turning back). */
+export const QUICK_AHEAD = 10;
+export const QUICK_BEHIND = 3;
+
+/** Images on this computer whose quick previews are worth having around `index`, nearest first; `dir` is the way the user goes. */
+export function quickFiles(files: Entry[], index: number, dir: 1 | -1): Entry[] {
+  const out: Entry[] = [];
+  const add = (i: number) => {
+    const f = files[i];
+    if (f?.kind === "image" && !f.online) out.push(f);
+  };
+  for (let d = 1; d <= QUICK_AHEAD; d++) {
+    add(index + d * dir);
+    if (d <= QUICK_BEHIND) add(index - d * dir);
+  }
+  return out;
+}
+
+/** Makes `held` hold exactly `urls`: new ones are loaded and decoded, the others dropped. */
+function hold(held: Map<string, HTMLImageElement>, urls: string[]): void {
+  const wanted = new Set(urls);
+  for (const [url, img] of held) {
+    if (wanted.has(url)) continue;
+    img.src = ""; // cancels a fetch still in flight
+    held.delete(url);
+  }
+  for (const url of wanted) {
+    if (held.has(url)) continue;
+    const img = new Image();
+    img.src = url;
+    held.set(url, img);
+    // Speculative: a failed prefetch is not an error, the viewer reports it if the file is opened.
+    img.decode().catch(() => {});
+  }
+}
+
 /**
- * Loads and decodes the neighbouring images ahead of time (the same URL and request mode as the
+ * Loads and decodes the neighbouring images ahead of time (the same URLs and request mode as the
  * viewer's picture, so the response and decode are reused); images no longer needed are dropped.
+ * The quick previews of many neighbours are warmed on every step, also while a key is held; the
+ * sharp pictures of the nearest only once the user stays.
  */
 export function usePrefetch(files: Entry[], index: number): void {
-  const held = useRef(new Map<string, HTMLImageElement>());
+  const sharp = useRef(new Map<string, HTMLImageElement>());
+  const quick = useRef(new Map<string, HTMLImageElement>());
+  const last = useRef<{ index: number; dir: 1 | -1 }>({ index, dir: 1 });
   useEffect(() => {
-    const timer = window.setTimeout(run, PREFETCH_SETTLE_MS);
-    function run() {
-    const edge = previewEdge();
-    const wanted = new Map<string, true>();
-    for (const f of prefetchFiles(files, index)) {
-      wanted.set(imageSrc(f, edge), true);
+    const { index: from, dir } = last.current;
+    last.current = { index, dir: index === from ? dir : index > from ? 1 : -1 };
+    hold(quick.current, quickFiles(files, index, last.current.dir).map((f) => quickUrl(f.path, f.modifiedMs)));
+    const timer = window.setTimeout(() => {
+      const edge = previewEdge();
+      const near = prefetchFiles(files, index);
+      hold(sharp.current, near.map((f) => imageSrc(f, edge)));
       // Speculative too, but a neighbour's failure is logged: the viewer reports only the file it opens.
-      headerOf(f).catch((e) => console.error("image_header prefetch failed", f.path, e));
-    }
-    for (const [url, img] of held.current) {
-      if (wanted.has(url)) continue;
-      img.src = ""; // cancels a fetch still in flight
-      held.current.delete(url);
-    }
-    for (const [url] of wanted) {
-      if (held.current.has(url)) continue;
-      const img = new Image();
-      img.src = url;
-      held.current.set(url, img);
-      // Speculative: a failed prefetch is not an error, the viewer reports it if the file is opened.
-      img.decode().catch(() => {});
-    }
-    }
+      for (const f of near) headerOf(f).catch((e) => console.error("image_header prefetch failed", f.path, e));
+    }, PREFETCH_SETTLE_MS);
     return () => window.clearTimeout(timer);
   }, [files, index]);
   useEffect(() => {
-    const map = held.current;
-    return () => {
-      for (const img of map.values()) img.src = "";
-      map.clear();
-    };
+    const maps = [sharp.current, quick.current];
+    return () => maps.forEach((m) => hold(m, []));
   }, []);
 }

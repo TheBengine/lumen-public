@@ -7,6 +7,8 @@
 //! `bench copy <from> <to> [pairs] [small,medium,photos,large]` copies files made in a folder of its own under
 //! `<from>` into one under `<to>`, one after the other and several at once in turn; both folders are
 //! removed afterwards. `large` needs 8 GB.
+//! `bench view <folder>`: what the viewer's pictures cost at each size, one at a time and in parallel.
+//! `bench store <thumbs folder>`: reading cached thumbnails as separate files against one packed file.
 
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
@@ -15,6 +17,7 @@ use std::time::{Duration, Instant};
 use image::{ImageEncoder, RgbImage};
 use lumen_lib::edit::export::{export_one, ExportItem};
 use lumen_lib::db::Db;
+use lumen_lib::decode::{decode_for_display, decode_thumbnail, encode_jpeg};
 use lumen_lib::edit::recipe::{Rect, Recipe};
 use lumen_lib::fileops::jobs::NoJob;
 use lumen_lib::fileops::journal::recycle_one;
@@ -384,7 +387,125 @@ fn run_mode() -> Option<Result<(), String>> {
     }
 }
 
+/// Files the size-by-size comparison decodes (each at every size).
+const VIEW_COUNT: usize = 12;
+
+fn median(mut ms: Vec<f64>) -> f64 {
+    ms.sort_by(f64::total_cmp);
+    ms[ms.len() / 2]
+}
+
+/// Cost of one picture at each long edge: decode, scale and JPEG encode, as the viewer's route does.
+fn bench_view(folder: &Path) -> Result<bool, String> {
+    let listing = scan_folder(folder).map_err(|e| format!("scan failed: {e:?}"))?;
+    let paths: Vec<PathBuf> = listing.files.iter().map(|e| PathBuf::from(&e.path)).take(VIEW_COUNT).collect();
+    if paths.is_empty() {
+        return Err("no pictures in the folder".into());
+    }
+    let t = Instant::now();
+    let bytes: usize = paths.iter().filter_map(|p| std::fs::read(p).ok()).map(|b| b.len()).sum();
+    println!("{} files, {:.1} MB each, read in {:.1} ms each", paths.len(), bytes as f64 / 1e6 / paths.len() as f64, t.elapsed().as_secs_f64() * 1e3 / paths.len() as f64);
+    println!("{:>6} {:>8} {:>11} {:>8} {:>14}", "edge", "filter", "median ms", "KB", "8 at once, /s");
+    for (edge, sharp, quality) in [(480, false, 85), (960, false, 80), (1280, false, 80), (1600, false, 80), (1920, true, 90), (2560, true, 90)] {
+        let make = |p: &Path| {
+            let img = if sharp { decode_for_display(p, edge) } else { decode_thumbnail(p, edge) };
+            img.map(|i| encode_jpeg(&i, quality, [0; 3]).len()).map_err(|e| format!("{}: {e:?}", p.display()))
+        };
+        let (mut ms, mut size) = (Vec::new(), 0);
+        for p in &paths {
+            let t = Instant::now();
+            size += make(p)?;
+            ms.push(t.elapsed().as_secs_f64() * 1e3);
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let total = paths.len() * 3;
+        let t = Instant::now();
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i >= total || make(&paths[i % paths.len()]).is_err() {
+                        return;
+                    }
+                });
+            }
+        });
+        let rate = total as f64 / t.elapsed().as_secs_f64();
+        println!("{edge:>6} {:>8} {:>11.1} {:>8} {rate:>14.0}", if sharp { "sharp" } else { "quick" }, median(ms), size / paths.len() / 1024);
+    }
+    Ok(true)
+}
+
+/// Thumbnails one by one from their own files, then the same bytes from one packed file. The
+/// folder is only read; the packed copy goes to the temp folder and is deleted again.
+fn bench_store(folder: &Path) -> Result<bool, String> {
+    use std::os::windows::fs::{FileExt, OpenOptionsExt};
+    let io = |e: std::io::Error| e.to_string();
+    let t = Instant::now();
+    let mut files: Vec<(PathBuf, u64)> = std::fs::read_dir(folder)
+        .map_err(io)?
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "jpg"))
+        .filter_map(|e| e.metadata().ok().map(|m| (e.path(), m.len())))
+        .collect();
+    println!("listing {} thumbnails: {:.0} ms", files.len(), t.elapsed().as_secs_f64() * 1e3);
+    // Names are hashes: this is a random sample.
+    files.truncate(3000);
+    let ms_each = |t: Instant, n: usize| t.elapsed().as_secs_f64() * 1e3 / n as f64;
+    let mut packed = Vec::new();
+    let mut spans = Vec::new();
+    let t = Instant::now();
+    for (p, _) in &files {
+        let b = std::fs::read(p).map_err(io)?;
+        spans.push((packed.len() as u64, b.len()));
+        packed.extend_from_slice(&b);
+    }
+    println!("separate files, first read: {:.3} ms each", ms_each(t, files.len()));
+    let t = Instant::now();
+    for (p, _) in &files {
+        std::hint::black_box(std::fs::read(p).map_err(io)?);
+    }
+    println!("separate files, read again: {:.3} ms each", ms_each(t, files.len()));
+    let pack = std::env::temp_dir().join(format!("lumen-bench-pack-{}.bin", std::process::id()));
+    std::fs::write(&pack, &packed).map_err(io)?;
+    let measured = (|| {
+        // FILE_FLAG_NO_BUFFERING: from the disk, not from Windows' memory. Whole sectors only.
+        let raw = std::fs::OpenOptions::new().read(true).custom_flags(0x2000_0000).open(&pack)?;
+        const SECTOR: u64 = 4096;
+        let mut buf = vec![0u8; 4 << 20];
+        let at = buf.as_ptr().align_offset(SECTOR as usize);
+        let t = Instant::now();
+        for i in 0..spans.len() {
+            let (off, len) = spans[i * 7919 % spans.len()];
+            let start = off / SECTOR * SECTOR;
+            let end = (off + len as u64).div_ceil(SECTOR) * SECTOR;
+            let _ = raw.seek_read(&mut buf[at..at + (end - start) as usize], start)?;
+        }
+        println!("one packed file, from the disk: {:.3} ms each", ms_each(t, spans.len()));
+        let f = std::fs::File::open(&pack)?;
+        for (off, len) in &spans {
+            f.seek_read(&mut buf[..*len], *off)?;
+        }
+        let t = Instant::now();
+        for (off, len) in &spans {
+            f.seek_read(&mut buf[..*len], *off)?;
+        }
+        println!("one packed file, read again: {:.3} ms each", ms_each(t, spans.len()));
+        Ok::<_, std::io::Error>(())
+    })();
+    std::fs::remove_file(&pack).map_err(io)?;
+    measured.map_err(io)?;
+    Ok(true)
+}
+
 fn run() -> Result<bool, String> {
+    if let (Some(mode), Some(folder)) = (std::env::args().nth(1), std::env::args().nth(2)) {
+        match mode.as_str() {
+            "view" => return bench_view(Path::new(&folder)),
+            "store" => return bench_store(Path::new(&folder)),
+            _ => {}
+        }
+    }
     let folder = match std::env::args().nth(1) {
         Some(f) => PathBuf::from(f),
         None => {

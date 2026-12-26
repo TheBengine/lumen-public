@@ -34,8 +34,9 @@ pub enum MediaRoute {
     /// previews are not: it shows pictures as before, and its HEIC folders get no extra work.
     Preview { path: PathBuf, edge: u32, srgb: bool },
     /// The viewer's picture (see `image_view`): as it is, a display preview, or `full` resolution.
+    /// `quick` is the small preview shown while the user flips through photos.
     /// With `frame`, that composited frame of an animation (a paused GIF, WebP or APNG) instead.
-    View { path: PathBuf, edge: u32, full: bool, page: u32, frame: Option<u32> },
+    View { path: PathBuf, edge: u32, full: bool, quick: bool, page: u32, frame: Option<u32> },
     /// One frame of a video for the seek-bar preview, at `t_ds` tenths of a second.
     Frame { path: PathBuf, t_ds: u32 },
     /// A video's sheet of frames for scrubbing on its grid tile (hover_strip.rs).
@@ -80,7 +81,7 @@ pub fn parse_route(uri_path: &str, query: Option<&str>) -> Option<MediaRoute> {
             let edge = param("edge").and_then(|v| v.parse::<u32>().ok()).unwrap_or(DEFAULT_EDGE).clamp(64, 16384);
             let page = param("page").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
             let frame = param("frame").and_then(|v| v.parse::<u32>().ok());
-            Some(MediaRoute::View { path, edge, full: param("full") == Some("1"), page, frame })
+            Some(MediaRoute::View { path, edge, full: param("full") == Some("1"), quick: param("quick") == Some("1"), page, frame })
         }
         "cover" => Some(MediaRoute::Cover { edge: crate::audio::cover::parse_edge(query), path }),
         "spectrum" => {
@@ -530,8 +531,22 @@ enum FrameError {
 }
 
 /// The JPEG of one preview frame: Media Foundation first (fast, in-process) unless it already
-/// failed on this video, FFmpeg for what Windows can't decode.
+/// failed on this video, FFmpeg for what Windows can't decode. HEVC goes to FFmpeg first: Windows
+/// takes over a second to get going on a 4K film, for every frame; FFmpeg takes about a seventh of that.
 fn decode_frame(state: &ProtocolState, path: &Path, modified: i64, seconds: f64, overtaken: &dyn Fn() -> bool) -> Result<Vec<u8>, FrameError> {
+    let has_ffmpeg = crate::ffmpeg::tools().is_some();
+    if has_ffmpeg
+        && state.frame_jobs.ffmpeg_first(path, modified, || {
+            crate::video_info::video_info(path).is_ok_and(|info| crate::hover_strip::ffmpeg_first(info.video_codec.as_deref()))
+        })
+    {
+        match crate::ffmpeg::key_frame_jpeg(path, seconds, FRAME_WIDTH, overtaken) {
+            Ok(bytes) => return Ok(bytes),
+            Err(crate::transcode::TranscodeError::Cancelled) => return Err(FrameError::Overtaken),
+            // Windows and then the exact frame are tried below.
+            Err(crate::transcode::TranscodeError::Failed(e)) => eprintln!("media:// frame {} at {seconds}s: FFmpeg failed: {e:?}", path.display()),
+        }
+    }
     let mf_error = if state.frame_jobs.mf_failed(path, modified) {
         None
     } else {
@@ -543,7 +558,7 @@ fn decode_frame(state: &ProtocolState, path: &Path, modified: i64, seconds: f64,
             }
         }
     };
-    if crate::ffmpeg::tools().is_none() {
+    if !has_ffmpeg {
         eprintln!("media:// frame {} at {seconds}s failed: {mf_error:?}", path.display());
         return Err(FrameError::Failed);
     }
@@ -661,7 +676,8 @@ pub fn handle(req: &http::Request<Vec<u8>>, state: &ProtocolState) -> http::Resp
         },
         MediaRoute::Preview { path, edge, srgb } => serve_preview(req, state, path, *edge, *srgb),
         MediaRoute::View { path, frame: Some(i), .. } => crate::image_view::serve_frame(req, &state.images, path, *i),
-        MediaRoute::View { path, edge, full, page, frame: None } => crate::image_view::serve_view(req, &state.images, path, *edge, *full, *page),
+        MediaRoute::View { path, quick: true, page, frame: None, .. } => crate::image_view::serve_quick(req, &state.images, path, *page),
+        MediaRoute::View { path, edge, full, page, frame: None, .. } => crate::image_view::serve_view(req, &state.images, path, *edge, *full, *page),
         MediaRoute::Frame { path, t_ds } => serve_frame(state, path, *t_ds),
         MediaRoute::Hover(p) => crate::hover_strip::serve(&state.hover, p, req.uri().query()),
         MediaRoute::Cover { path, edge } => match crate::audio::cover::cover_jpeg(path, *edge) {
@@ -895,19 +911,19 @@ mod tests {
     fn view_route_parses_and_serves() {
         assert_eq!(
             parse_route("/view/a.heic", Some("edge=2560&v=3&full=1")),
-            Some(MediaRoute::View { path: PathBuf::from("a.heic"), edge: 2560, full: true, page: 0, frame: None })
+            Some(MediaRoute::View { path: PathBuf::from("a.heic"), edge: 2560, full: true, quick: false, page: 0, frame: None })
         );
         assert_eq!(
             parse_route("/view/a.heic", None),
-            Some(MediaRoute::View { path: PathBuf::from("a.heic"), edge: 1920, full: false, page: 0, frame: None })
+            Some(MediaRoute::View { path: PathBuf::from("a.heic"), edge: 1920, full: false, quick: false, page: 0, frame: None })
         );
         assert_eq!(
             parse_route("/view/a.tif", Some("edge=100&page=2")),
-            Some(MediaRoute::View { path: PathBuf::from("a.tif"), edge: 100, full: false, page: 2, frame: None })
+            Some(MediaRoute::View { path: PathBuf::from("a.tif"), edge: 100, full: false, quick: false, page: 2, frame: None })
         );
         assert_eq!(
             parse_route("/view/a.gif", Some("edge=100&v=1&frame=7")),
-            Some(MediaRoute::View { path: PathBuf::from("a.gif"), edge: 100, full: false, page: 0, frame: Some(7) })
+            Some(MediaRoute::View { path: PathBuf::from("a.gif"), edge: 100, full: false, quick: false, page: 0, frame: Some(7) })
         );
         let dir = tempfile::tempdir().unwrap();
         let state = state_with(dir.path());

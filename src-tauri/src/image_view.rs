@@ -6,6 +6,8 @@
 //! - everything else gets a display preview: decoded in Rust (libjpeg-turbo DCT scaling, WIC
 //!   scaling for HEIF), Lanczos3 to the screen's long edge, sent as JPEG (PNG when it has
 //!   transparency, so the checkerboard shows through);
+//! - `quick=1` is a small preview for flipping through photos: cheap enough to have many
+//!   neighbours ready and to show each photo while a key is held (its own slots and cache);
 //! - `full=1` for formats the webview cannot decode is the whole image (kept in a byte-budget LRU).
 //!
 //! Decodes are coalesced (identical requests share one decode) and run in a few slots, newest
@@ -24,7 +26,7 @@ use image::RgbaImage;
 use lru::LruCache;
 use tauri::http;
 
-use crate::decode::{decode_page_for_display, decode_page_full, encode_jpeg};
+use crate::decode::{decode_page_for_display, decode_page_full, decode_page_quick, encode_jpeg};
 use crate::error::MediaError;
 use crate::scan::modified_ms;
 
@@ -36,6 +38,13 @@ const FULL_BUDGET: usize = 400 * 1024 * 1024;
 const AS_IS_RATIO_TENTHS: u64 = 13;
 /// Waiting requests kept; older ones are dropped with 503.
 const KEEP_WAITING: usize = 6;
+/// Long edge of the quick previews shown while flipping.
+const QUICK_EDGE: u32 = 1280;
+const QUICK_QUALITY: u8 = 80;
+/// Quick previews kept (about 0.1-0.3 MB each).
+const QUICK_BUDGET: usize = 64 * 1024 * 1024;
+/// Waiting quick previews kept: all the neighbours the viewer warms, and a few more.
+const KEEP_WAITING_QUICK: usize = 24;
 const FIT_QUALITY: u8 = 90;
 const FULL_QUALITY: u8 = 95;
 const BG: [u8; 3] = [0x0e, 0x0e, 0x0f];
@@ -227,23 +236,28 @@ const FRAME_PAGE: u32 = u32::MAX;
 
 /// Caches and scheduling of the `/view` route (part of the protocol state).
 pub struct ViewCaches {
+    quick: ByteLru<Key>,
     fit: ByteLru<Key>,
     full: ByteLru<Key>,
     /// (path, frame index, FRAME_PAGE, modified ms).
     frames: ByteLru<Key>,
     jobs: Coalesce<Key, Result<Picture, ViewError>>,
     slots: Slots,
+    /// Quick previews never wait behind the large ones.
+    quick_slots: Slots,
 }
 
 impl ViewCaches {
     pub fn new() -> ViewCaches {
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
         ViewCaches {
+            quick: ByteLru::new(QUICK_BUDGET),
             fit: ByteLru::new(FIT_BUDGET),
             full: ByteLru::new(FULL_BUDGET),
             frames: ByteLru::new(FRAME_BUDGET),
             jobs: Coalesce::new(),
             slots: Slots::new((cores / 2).max(2), KEEP_WAITING),
+            quick_slots: Slots::new((cores / 2).max(2), KEEP_WAITING_QUICK),
         }
     }
 }
@@ -342,6 +356,7 @@ pub(crate) fn encode_png_fast_icc(img: &RgbaImage, icc: Option<&[u8]>) -> Result
 fn produce(
     caches: &ViewCaches,
     cache: &ByteLru<Key>,
+    slots: &Slots,
     key: Key,
     make: impl FnOnce() -> Result<RgbaImage, MediaError>,
     quality: u8,
@@ -354,7 +369,7 @@ fn produce(
         if let Some(hit) = cache.get(&key) {
             return Ok(hit);
         }
-        let _slot = caches.slots.acquire()?;
+        let _slot = slots.acquire()?;
         let made = catch_unwind(AssertUnwindSafe(|| {
             make().and_then(|img| encode_picture(&img, quality, crate::icc::display_profile(&key.0, key.2).as_deref()))
         }))
@@ -390,7 +405,7 @@ pub(crate) fn serve_view(
     };
     let result = match plan(head.format, head.w.max(head.h), head.animated, edge, full) {
         Plan::File => as_is(),
-        Plan::Fit => match produce(caches, &caches.fit, (path.to_path_buf(), edge, page, modified_ms(&md)), || decode_page_for_display(path, edge, page), FIT_QUALITY) {
+        Plan::Fit => match produce(caches, &caches.fit, &caches.slots, (path.to_path_buf(), edge, page, modified_ms(&md)), || decode_page_for_display(path, edge, page), FIT_QUALITY) {
             // A format the webview decodes itself (an AVIF on a PC without the Windows AV1
             // codec): the file goes as it is, as for a small one.
             Err(ViewError::Media(e)) if webview_decodes(head.format) => {
@@ -399,9 +414,38 @@ pub(crate) fn serve_view(
             }
             other => other,
         },
-        Plan::Full => produce(caches, &caches.full, (path.to_path_buf(), 0, page, modified_ms(&md)), || decode_page_full(path, page).map(|(img, _)| img), FULL_QUALITY),
+        Plan::Full => produce(caches, &caches.full, &caches.slots, (path.to_path_buf(), 0, page, modified_ms(&md)), || decode_page_full(path, page).map(|(img, _)| img), FULL_QUALITY),
     };
     respond(req, path, result)
+}
+
+/// Whether a quick preview is worth making: not for what is sent as it is anyway (animations and
+/// pictures hardly larger than the preview).
+pub(crate) fn wants_quick(format: &str, long: u32, animated: bool) -> bool {
+    plan(format, long, animated, QUICK_EDGE, false) == Plan::Fit
+}
+
+/// `/view/<path>?quick=1`: the small preview shown while the user flips through photos; 404 when
+/// the picture itself is as cheap.
+pub(crate) fn serve_quick(req: &http::Request<Vec<u8>>, caches: &ViewCaches, path: &Path, page: u32) -> http::Response<Vec<u8>> {
+    let none = || crate::protocol::builder(404).header("Cache-Control", "no-store").body(Vec::new()).expect("static response is valid");
+    let mtime = match std::fs::metadata(path) {
+        Ok(m) if m.is_file() => modified_ms(&m),
+        // The picture's own request reports what is wrong with the file.
+        _ => return none(),
+    };
+    let key = (path.to_path_buf(), QUICK_EDGE, page, mtime);
+    if let Some(hit) = caches.quick.get(&key) {
+        return respond(req, path, Ok(hit));
+    }
+    match crate::image_header::stored(path, page) {
+        Ok(h) if wants_quick(h.format, h.w.max(h.h), h.animated) => {}
+        _ => return none(),
+    }
+    match produce(caches, &caches.quick, &caches.quick_slots, key, || decode_page_quick(path, QUICK_EDGE, page), QUICK_QUALITY) {
+        Err(ViewError::Media(_)) => none(),
+        other => respond(req, path, other),
+    }
 }
 
 /// Frame `index` of the animation at `path` (modified `mtime`): decoded from the start with the
@@ -497,6 +541,26 @@ mod tests {
         assert_eq!(plan("heic", 1000, false, 2560, false), Plan::Fit);
         assert_eq!(plan("heic", 8000, false, 2560, true), Plan::Full);
         assert_eq!(plan("jxl", 8000, false, 2560, false), Plan::Fit);
+    }
+
+    #[test]
+    fn quick_previews_are_small_and_only_for_large_pictures() {
+        assert!(wants_quick("jpg", 6000, false));
+        assert!(!wants_quick("jpg", 1600, false), "the file itself is as cheap");
+        assert!(!wants_quick("webp", 6000, true) && !wants_quick("gif", 6000, false));
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.jpg");
+        std::fs::write(&p, encode_jpeg(&RgbaImage::from_pixel(2600, 1300, image::Rgba([90, 60, 30, 255])), 80, BG)).unwrap();
+        let req = http::Request::builder().uri("http://media.localhost/view").body(Vec::new()).unwrap();
+        let caches = ViewCaches::new();
+        let res = serve_quick(&req, &caches, &p, 0);
+        assert_eq!(res.status(), 200);
+        let img = image::load_from_memory(res.body()).unwrap();
+        assert_eq!((img.width(), img.height()), (1280, 640));
+        assert_eq!((caches.quick.len(), caches.fit.len()), (1, 0));
+        // Nothing to say about a broken file: the picture's own request reports it.
+        std::fs::write(&p, b"no picture").unwrap();
+        assert_eq!(serve_quick(&req, &ViewCaches::new(), &p, 0).status(), 404);
     }
 
     #[test]

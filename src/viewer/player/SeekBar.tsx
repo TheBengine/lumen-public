@@ -7,7 +7,7 @@ import { chapterIndexAt, chapterLabel } from "./chapters";
 import { previewStep } from "./time";
 
 /** The pointer rests this long before a frame that isn't loaded yet is asked for. */
-const PREVIEW_DEBOUNCE_MS = 180;
+const PREVIEW_DEBOUNCE_MS = 60;
 /** Half the range thumb: the track starts and ends this far in from the input's edges. */
 const THUMB_HALF = 8;
 

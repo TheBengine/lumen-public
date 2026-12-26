@@ -192,6 +192,7 @@ Fast Windows desktop media viewer with image editing and batch tools.
   Hardware transforms are off: they hang or crash without a Direct3D device manager.
 - JPEG thumbnails decode with libjpeg-turbo (DCT-scaled); the pure-Rust decoder remains the
   fallback (CMYK, files turbo refuses). 500 mixed files cold: about 1.5 s (was about 2.1 s).
+  Since December 2026 Windows' own build of it goes first (see "Flipping and previews").
 
 ## Private mode decision
 
@@ -1030,3 +1031,25 @@ Fast Windows desktop media viewer with image editing and batch tools.
   are removed and the rest goes one at a time (fileops/ahead.rs).
 - Lower priority for background thumbnail workers was tried and left out: what is on screen came no
   faster, and the rest of the folder took about 15 % longer.
+
+## Flipping and previews decisions
+
+- Flipping through photos starts at low resolution and sharpens where the user stays: grid thumbnail,
+  then a quick preview (1280 px), then the picture at the screen's size. The quick previews of ten
+  photos ahead and three behind (ahead is the way the user is going) are kept ready on every step,
+  also while a key is held; the sharp neighbours, two each way, only after 120 ms on one photo.
+  Measured with 24-megapixel photos and a held key (30 a second): 44 of 44 shown at quick quality or
+  better, 1 of 44 before; on a hard disk with nothing in memory 35 to 40 of 44, where a third had
+  shown anything at all. Online-only files are left out. Letting the quick previews take turns on a
+  hard disk made no difference and was left out.
+- JPEGs are decoded (at 1/8, 1/4, 1/2 and full scale) and encoded by Windows' codec first. It is
+  libjpeg-turbo with its SIMD code, which our own build lacks (it needs NASM), and gives the same
+  pixels. Ours takes what Windows does not, and files that stop halfway: Windows fills in the
+  missing part without saying so. Large resizes are shared between four threads. A sharp
+  24-megapixel photo takes about 80 ms (was 144).
+- The seek bar's preview asks for a frame after 60 ms of rest (was 180). HEVC frames come from FFmpeg
+  first, as in the grid's hover preview, and FFmpeg really stops at the key frame now; it used to
+  decode on to the time asked for. 4K HEVC: about 0.2 s from pointer to picture (was 1.35 s).
+- Measured and left out: thumbnails packed together in one file instead of one file each (at most
+  0.4 ms a thumbnail, the first time it is read), and work on startup (about 0.36 s, of which some
+  0.24 s is Windows creating the webview and about 15 ms is Lumen's own setup).
