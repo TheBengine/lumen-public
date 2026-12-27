@@ -25,6 +25,7 @@ import { TOAST_MS } from "../fileops/Toast";
 import type { Entry, LaunchTarget, SortKey } from "../lib/types";
 import StartScreen from "../start/StartScreen";
 import Viewer from "../viewer/Viewer";
+import type { ViewerHandle } from "../viewer/Viewer";
 import TopBar from "../topbar/TopBar";
 import { placeLaunchedFile } from "./launch";
 import { targetSet } from "./fileKeys";
@@ -58,6 +59,7 @@ import type { Tab } from "../tabs/tabsModel";
 const Editor = lazy(() => import("../editor/Editor"));
 const VideoEditor = lazy(() => import("../editor/VideoEditor"));
 const AudioEditor = lazy(() => import("../audio/AudioEditor"));
+const PhotoMap = lazy(() => import("../map/PhotoMap"));
 const DuplicatesDialog = lazy(() => import("../library/DuplicatesDialog"));
 const LibrarySearch = lazy(() => import("../library/LibrarySearch"));
 const RenameMany = lazy(() => import("../fileops/RenameMany"));
@@ -105,6 +107,7 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
   const [searchOpen, setSearchOpen] = useState(false);
 
   const searchRef = useRef<HTMLInputElement>(null);
+  const viewerHandle = useRef<ViewerHandle>(null);
   const editSeq = useRef(0); // bumped when the screen or folder changes, so a slow GIF check cannot open the editor late
 
   // --- the tab's panes: two folder panes, one on screen or both side by side ---
@@ -507,6 +510,7 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
   // "?" anywhere: every keyboard shortcut (the overview closes on "?" itself).
   const [helpOpen, setHelpOpen] = useState(false);
   const [dupOpen, setDupOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -990,6 +994,7 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
     canSplit: shell.canSplit,
     showHidden,
     privateWindow: privateWindow.enabled,
+    photoMap: gridPrefs.map,
   };
   const actions = buildActions({
     openFolder: () => void pick(),
@@ -1000,6 +1005,7 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
     searchNames: focusSearch,
     searchLibrary: () => setSearchOpen(true),
     findDuplicates: () => setDupOpen(true),
+    photoMap: () => setMapOpen(true),
     toggleHidden,
     togglePrivate: privateWindow.toggle,
     markAll: () => {
@@ -1055,6 +1061,8 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
           onToggleHidden={toggleHidden}
           privateWindow={privateWindow.enabled}
           onTogglePrivate={privateWindow.toggle}
+          photoMap={gridPrefs.map}
+          onPhotoMap={(map) => changeGridPrefs({ map })}
           onSetDefault={() => void setDefaultApp()}
           onShowLog={() => void showLogFolder()}
           notify={notify}
@@ -1142,6 +1150,7 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
           onToggleNames={toggleNames}
           onShowShortcuts={() => setHelpOpen(true)}
           onFindDuplicates={() => setDupOpen(true)}
+          onPhotoMap={gridPrefs.map ? () => setMapOpen(true) : undefined}
           onFileHistory={() => setHistoryOpen(true)}
           askBeforeDelete={fileActions.askBeforeRecycle}
           onToggleAskBeforeDelete={() => void fileActions.toggleAskBeforeRecycle()}
@@ -1206,7 +1215,7 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
         </div>
       )}
       {screen === "viewer" && (
-        <Viewer files={items.files} folder={listing?.path ?? ""} index={viewerIndex} openId={viewerOpenId} onIndex={onViewerIndex} onClose={closeViewer} onEdit={editFromViewer} onEditMedia={editVideoFromViewer}
+        <Viewer handle={viewerHandle} files={items.files} folder={listing?.path ?? ""} index={viewerIndex} openId={viewerOpenId} onIndex={onViewerIndex} onClose={closeViewer} onEdit={editFromViewer} onEditMedia={editVideoFromViewer}
           onFileAction={fileActions.run}
           onContextMenu={(path, x, y) => fileActions.contextMenu({ x, y }, path)}
           onMessage={showMessage}
@@ -1259,7 +1268,7 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
                         ? { label: "Unpin from sidebar", onSelect: () => togglePin(one) }
                         : { label: "Pin to sidebar", onSelect: () => togglePin(one) },
                     ]
-                  : imageMenuItems(items.files.find((f) => samePath(f.path, one)), showMessage)),
+                  : imageMenuItems(items.files.find((f) => samePath(f.path, one)), showMessage, screen === "viewer" ? () => viewerHandle.current?.selectText() : undefined)),
             ]}
             onClose={fileActions.closeMenu}
             {...moveHandlers(menu.targets)}
@@ -1360,6 +1369,18 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
             onMessage={showMessage}
             onRemove={fileActions.removeFiles}
             onRecycled={() => void openTo(listing.path, "refresh")}
+          />
+        )}
+        {mapOpen && listing && realFolder(listing.path) && (
+          <PhotoMap
+            folder={listing.path}
+            onClose={() => setMapOpen(false)}
+            onMessage={showMessage}
+            onOpenPhoto={(file) => {
+              setMapOpen(false);
+              const at = parentOf(file);
+              if (at) void handleLaunch({ type: "file", folder: at, file });
+            }}
           />
         )}
         {searchOpen && (

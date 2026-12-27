@@ -13,6 +13,7 @@ describe("sound settings", () => {
     expect(needsGraph({ ...DEFAULT_SOUND, night: true }, false)).toBe(true);
     expect(needsGraph({ ...DEFAULT_SOUND, voice: true }, true)).toBe(true);
     expect(needsGraph({ ...DEFAULT_SOUND, delayMs: 200 }, false)).toBe(true);
+    expect(needsGraph({ ...DEFAULT_SOUND, eq: [0, 0, 0, 0, 3] }, false)).toBe(true);
     // A separate sound file is delayed by the sync.
     expect(needsGraph({ ...DEFAULT_SOUND, delayMs: 200 }, true)).toBe(false);
     expect(needsGraph({ ...DEFAULT_SOUND, delayMs: -200 }, false)).toBe(false);
@@ -32,6 +33,12 @@ describe("sound settings", () => {
     expect(graphTopology({ ...DEFAULT_SOUND, delayMs: 300 }, true)).toBe(graphTopology(DEFAULT_SOUND, true));
     expect(graphTopology({ ...DEFAULT_SOUND, voice: true }, false)).not.toBe(base);
     expect(graphTopology({ ...DEFAULT_SOUND, night: true }, false)).not.toBe(base);
+  });
+  it("rewires for the equalizer going on or off, not for its amounts", () => {
+    const eq = (v: number) => graphTopology({ ...DEFAULT_SOUND, eq: [v, 0, 0, 0, 0] }, false);
+    expect(eq(0)).toBe(graphTopology(DEFAULT_SOUND, false));
+    expect(eq(3)).not.toBe(eq(0));
+    expect(eq(3)).toBe(eq(-6));
   });
   it("adds make-up gain in night mode", () => {
     expect(masterGain({ ...DEFAULT_SOUND, boost: 2 })).toBe(2);

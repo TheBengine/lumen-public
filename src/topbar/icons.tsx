@@ -20,6 +20,7 @@ export const ChevronRightIcon = () => <Svg><path d="M6 3l5 5-5 5" /></Svg>;
 export const FullscreenIcon = () => <Svg><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" /></Svg>;
 export const PrivateIcon = () => <Svg><path d="M1.5 8s2.4-4.25 6.5-4.25S14.5 8 14.5 8s-2.4 4.25-6.5 4.25S1.5 8 1.5 8zM2.5 2.5l11 11" /><circle cx="8" cy="8" r="1.75" /></Svg>;
 export const MoreIcon = () => <Svg><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" strokeWidth="2.4" /></Svg>;
+export const MiniIcon = () => <Svg><path d="M13.5 7V3.5h-11v9H7M8.5 9h5v3.5h-5z" /></Svg>;
 export const FilmIcon = () => <Svg><path d="M2.5 3.5h11v9h-11zM5 3.5v9M11 3.5v9M2.5 6h2.5M2.5 10h2.5M11 6h2.5M11 10h2.5" /></Svg>;
 export const InfoIcon = () => <Svg><circle cx="8" cy="8" r="6" /><path d="M8 7.25v4M8 4.75h.01" /></Svg>;
 export const CloseIcon = () => <Svg><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" /></Svg>;

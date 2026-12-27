@@ -2,7 +2,7 @@ import type { Entry } from "../lib/types";
 import { viewUrl } from "../lib/mediaUrl";
 
 /** Played as they are; MKV often works too, so it is tried first. Anything that fails is converted. */
-const PLAYABLE_VIDEO_EXT = new Set(["mp4", "webm", "mov", "mkv"]);
+const PLAYABLE_VIDEO_EXT = new Set(["mp4", "m4v", "webm", "mov", "mkv"]);
 
 export const isHeif = (format: string) => ["heic", "heif"].includes(format.toLowerCase());
 /** Sound the webview plays itself; everything else (WMA, AIFF, AMR, MP2, ...) gets a lossless copy. */

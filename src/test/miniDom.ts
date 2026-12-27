@@ -344,6 +344,7 @@ export function installMiniDom(storage: Record<string, string> = {}) {
       metaKey: false,
       getModifierState: () => false,
       preventDefault() {},
+      stopImmediatePropagation() {},
     });
   /** Runs the animation frames requested so far (those they request wait for the next call). */
   const frame = () => {

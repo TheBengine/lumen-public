@@ -142,6 +142,7 @@ remove button (`--surface`, top right) shows on hover and keyboard focus.
 | Shortcut overview | Dialog up to 980px wide, three columns of groups; keys as `kbd` on `--surface`, 4px corners |
 | Photo layers | Thumbnail, fit picture and full resolution share one box in real image pixels; each is revealed (opacity) only after decoding, no transition |
 | Checkerboard | Only under transparent photos: a sibling at the picture's on-screen rectangle clipped to the view, `#9a9a9a`/`#b8b8b8` 8px squares at any zoom (also in compare panes) |
+| Text in a photo (W) | The lines found are tinted `--accent` at 18 % (here the accent means "can be selected"), the selection 32 % more; I-beam cursor over them. A `--surface` pill at the bottom centre, 72px up (above the toasts), that does not fade and replaces the zoom readout: "Reading the text…", then "Drag over the text to select" / "3 words selected", Copy all or Copy, and Done. No button in the top bar: only W and "Select text" in the context menu |
 | Zoom readout | `--surface` pill, `--text`, bottom centre 24px up, tabular figures ("100 %"); fades with the overlay, hidden during a slideshow |
 | Viewer chips | "Enlarge small" (photos) and "Linked zoom" (compare) are `.chip` toggles with `aria-pressed`; "Rotated view, not saved" is `--text-muted` text in the overlay |
 | Compare grid | 2 photos side by side; 3–4 in a 2 x 2 grid, 2px `--bg` gaps; active pane 2px `--accent` outline drawn above the picture |
@@ -199,3 +200,13 @@ remove button (`--surface`, top right) shows on hover and keyboard focus.
 Contrast: `--text-muted` on `--bg` 7.72:1 (inactive tab), on `--surface` 7.16:1 (other pane's
 header); `--text` on `--surface-2` 13.45:1 (active tab, active pane's header). The grey selection
 ring (`--text-muted` on `--bg`) is a graphic at 7.72:1.
+
+## Photos on map (`src/map/map.css`)
+
+| Element | Value |
+|---|---|
+| Dialog | the window less 32 px × 64 px; one bar (Include subfolders, status in `--text-muted`, Close), then the map on `--bg` |
+| Map | OpenStreetMap's light tiles turned dark with one filter (lightness inverted, hues kept, saturation 0.45), so the photos are the brightest thing |
+| Marker | 48px photo with a 2px `--text` edge and `--radius`; `--accent` edge while its photos are listed; count in a 20px `--surface` label at its top right corner |
+| Photo strip | under the map only after a click on a marker: count, "Zoom to them" when they can part, 96px pictures in one scrolling row |
+| Credit | "© OpenStreetMap contributors", 11px `--text-muted` on `--surface`, bottom right, always visible |

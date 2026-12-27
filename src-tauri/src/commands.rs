@@ -642,8 +642,12 @@ pub struct GridPrefs {
     pub names: bool,
     /// The places sidebar is open (setting `places.open`, on by default).
     pub places: bool,
+    /// "Photos on map" is offered (setting `map.enabled`, off by default: its map comes from the internet).
+    #[serde(default)]
+    pub map: bool,
 }
 
+const SETTING_PHOTO_MAP: &str = "map.enabled";
 const SETTING_GRID_NAMES: &str = "grid.names";
 const SETTING_PLACES_OPEN: &str = "places.open";
 
@@ -651,13 +655,15 @@ pub(crate) fn get_grid_prefs_impl(db: &crate::db::Db) -> Result<GridPrefs, Media
     Ok(GridPrefs {
         names: db.get_setting(SETTING_GRID_NAMES)?.as_deref() == Some("1"),
         places: db.get_setting(SETTING_PLACES_OPEN)?.as_deref() != Some("0"),
+        map: db.get_setting(SETTING_PHOTO_MAP)?.as_deref() == Some("1"),
     })
 }
 
 pub(crate) fn set_grid_prefs_impl(db: &crate::db::Db, prefs: &GridPrefs) -> Result<(), MediaError> {
     let flag = |b: bool| if b { "1" } else { "0" };
     db.set_setting(SETTING_GRID_NAMES, flag(prefs.names))?;
-    db.set_setting(SETTING_PLACES_OPEN, flag(prefs.places))
+    db.set_setting(SETTING_PLACES_OPEN, flag(prefs.places))?;
+    db.set_setting(SETTING_PHOTO_MAP, flag(prefs.map))
 }
 
 #[tauri::command]
@@ -667,7 +673,15 @@ pub async fn get_grid_prefs(app: AppHandle) -> Result<GridPrefs, MediaError> {
 
 #[tauri::command]
 pub async fn set_grid_prefs(app: AppHandle, prefs: GridPrefs) -> Result<(), MediaError> {
-    blocking(&app, move |_, st| set_grid_prefs_impl(&lock(&st.db), &prefs)).await
+    blocking(&app, move |app, st| {
+        set_grid_prefs_impl(&lock(&st.db), &prefs)?;
+        // Off leaves nothing behind that shows which places were looked at.
+        if !prefs.map {
+            crate::settings::clear_cache_impl(&crate::settings::data_dir(app)?, crate::settings::CacheKind::Map)?;
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1121,9 +1135,9 @@ mod tests {
     #[test]
     fn grid_prefs_roundtrip() {
         let db = crate::db::Db::open_in_memory().unwrap();
-        assert_eq!(get_grid_prefs_impl(&db).unwrap(), GridPrefs { names: false, places: true });
-        set_grid_prefs_impl(&db, &GridPrefs { names: true, places: false }).unwrap();
-        assert_eq!(get_grid_prefs_impl(&db).unwrap(), GridPrefs { names: true, places: false });
+        assert_eq!(get_grid_prefs_impl(&db).unwrap(), GridPrefs { names: false, places: true, map: false });
+        set_grid_prefs_impl(&db, &GridPrefs { names: true, places: false, map: true }).unwrap();
+        assert_eq!(get_grid_prefs_impl(&db).unwrap(), GridPrefs { names: true, places: false, map: true });
         let p: GridPrefs = serde_json::from_value(serde_json::json!({ "names": false, "places": true })).unwrap();
         set_grid_prefs_impl(&db, &p).unwrap();
         assert_eq!(get_grid_prefs_impl(&db).unwrap(), p);

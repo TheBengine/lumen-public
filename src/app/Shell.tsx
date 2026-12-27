@@ -450,7 +450,7 @@ export default function Shell() {
   }, [toggleHidden]);
 
   // Grid display choices, remembered: "Always show names" and the places sidebar.
-  const [gridPrefs, setGridPrefsState] = useState<GridPrefs>({ names: false, places: true });
+  const [gridPrefs, setGridPrefsState] = useState<GridPrefs>({ names: false, places: true, map: false });
   const gridPrefsRef = useRef(gridPrefs);
   gridPrefsRef.current = gridPrefs;
   useEffect(() => {

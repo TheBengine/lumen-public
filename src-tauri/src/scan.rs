@@ -76,7 +76,10 @@ const RAW_EXTS: &[&str] = &[
 pub fn is_raw(ext: &str) -> bool {
     RAW_EXTS.contains(&ext)
 }
-const VIDEO_EXTS: &[&str] = &["mp4", "webm", "mov", "mkv", "avi", "wmv"];
+const VIDEO_EXTS: &[&str] = &[
+    "mp4", "webm", "mov", "mkv", "avi", "wmv", "m4v", "ts", "mts", "m2ts", "m2t", "mpg", "mpeg", "m2v", "vob", "flv", "f4v", "3gp", "3g2", "ogv",
+    "asf", "divx", "mxf",
+];
 const AUDIO_EXTS: &[&str] = &[
     "mp3", "aac", "m4a", "m4b", "flac", "wav", "ogg", "oga", "opus", "weba", "wma", "aif", "aiff", "aifc", "amr", "mp2", "mka", "caf",
     // Read through FFmpeg when it is installed.
@@ -101,7 +104,7 @@ pub fn classify(path: &Path) -> Option<(MediaKind, String)> {
 }
 
 pub fn is_playable_video(ext: &str) -> bool {
-    matches!(ext, "mp4" | "webm" | "mov")
+    matches!(ext, "mp4" | "webm" | "mov" | "m4v")
 }
 
 /// Formats the webview cannot show itself: the viewer gets a decoded preview.
@@ -175,12 +178,39 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// `.ts` and `.mts` are also TypeScript. Below this size no file with such a name is opened to
+/// find out: source files are smaller, recordings are larger.
+const MIN_TRANSPORT_STREAM: u64 = 256 * 1024;
+
+/// Whether a file named `.ts` or `.mts` is a recording and not TypeScript: a transport stream has
+/// the byte 0x47 every 188 bytes (every 192, four bytes in, in the Blu-ray and camera form).
+/// An online-only file is judged by its size: reading it would download it.
+fn is_transport_stream(path: &Path, md: &std::fs::Metadata) -> bool {
+    use std::io::Read;
+    if md.len() < MIN_TRANSPORT_STREAM {
+        return false;
+    }
+    if crate::cloud::online_only(md) {
+        return true;
+    }
+    let mut head = [0u8; 4 + 192 * 2 + 1];
+    if let Err(e) = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)) {
+        eprintln!("scan: can't tell what {} is: {e}", path.display());
+        return false;
+    }
+    let sync = |start: usize, step: usize| (0..3).all(|i| head[start + i * step] == 0x47);
+    sync(0, 188) || sync(4, 192)
+}
+
 fn build_entry(path: &Path, md: &std::fs::Metadata) -> Option<Entry> {
     // A video or sound export still being written (or left by a crash) is not a file to show.
     if crate::video_commands::is_partial_export(&file_name(path)) {
         return None;
     }
     let (kind, ext) = classify(path)?;
+    if matches!(ext.as_str(), "ts" | "mts") && !is_transport_stream(path, md) {
+        return None;
+    }
     let name = file_name(path);
     Some(Entry {
         path: path.to_string_lossy().into_owned(),
@@ -511,6 +541,23 @@ mod tests {
         let deep = t.path().join("x").join("y").join("z");
         assert_eq!(nearest_existing(&deep), Some(t.path().to_path_buf()));
         assert_eq!(nearest_existing(t.path()), Some(t.path().to_path_buf()));
+    }
+
+    #[test]
+    fn transport_streams_are_videos_and_typescript_is_not() {
+        let t = tempfile::tempdir().unwrap();
+        let write = |name: &str, start: usize, step: usize, len: usize| {
+            let mut bytes = vec![b'x'; len];
+            (start..len).step_by(step).for_each(|i| bytes[i] = 0x47);
+            let p = t.path().join(name);
+            std::fs::write(&p, bytes).unwrap();
+            entry_for(&p).map(|e| e.kind)
+        };
+        assert_eq!(write("tv.ts", 0, 188, 300_000), Some(MediaKind::Video));
+        assert_eq!(write("camera.MTS", 4, 192, 300_000), Some(MediaKind::Video));
+        assert_eq!(write("small.ts", 0, 188, 1_000), None);
+        assert_eq!(write("generated.ts", 0, 100_000, 300_000), None);
+        assert_eq!(write("disc.m2ts", 4, 192, 1_000), Some(MediaKind::Video));
     }
 
     #[test]

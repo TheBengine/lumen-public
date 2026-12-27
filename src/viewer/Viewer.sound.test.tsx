@@ -39,10 +39,11 @@ vi.mock("../lib/api", () => ({
 }));
 
 let ended: (() => void) | undefined;
+let following: { next?: string | null; order?: string[] | null } = {};
 const playerActs: string[] = [];
 const shownPlayers: string[] = [];
-vi.mock("./MediaPlayer", () => ({
-  default: function FakePlayer({ entry, handle, onEnded }: { entry: Entry; handle: Ref<unknown>; onEnded?(): void }) {
+vi.mock("./VideoPlayer", () => ({
+  default: function FakePlayer({ entry, handle, onEnded, next, order }: { entry: Entry; handle: Ref<unknown>; onEnded?(): void; next?: string | null; order?: string[] | null }) {
     useImperativeHandle(handle, () => ({
       toggle: () => void playerActs.push("toggle"),
       act: (a: string) => void playerActs.push(a),
@@ -54,6 +55,7 @@ vi.mock("./MediaPlayer", () => ({
       shownPlayers.push(entry.path);
     }, [entry.path]);
     ended = onEnded;
+    following = { next, order };
     return <div className="media-player" data-path={entry.path} />;
   },
 }));
@@ -202,4 +204,11 @@ it("leaves L and U alone on a photo", async () => {
   await settle();
   act(() => dom.pressKey("l"));
   expect(v.messages).toEqual([]);
+});
+
+it("tells the player what follows and the album order around it", async () => {
+  mount(1); // a.mp3
+  expect(following.order).toBe(null);
+  await settle();
+  expect(following).toEqual({ next: "C:\\m\\b.mp3", order: ["C:\\m\\a.mp3", "C:\\m\\b.mp3", "C:\\m\\c.wma"] });
 });

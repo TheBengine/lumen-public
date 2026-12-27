@@ -1493,6 +1493,51 @@ select {
   transition: opacity 300ms;
 }
 
+/* --- text in a photo (W): found lines tinted, the selection stronger --- */
+.text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.text-sheet {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: center;
+}
+.text-line,
+.text-selected {
+  position: absolute;
+}
+.text-line {
+  background: rgb(143 179 255 / 0.18);
+  cursor: text;
+  pointer-events: auto;
+}
+.text-selected {
+  background: rgb(143 179 255 / 0.32);
+}
+/* Above the messages at the bottom; stays while the text can be selected. */
+.text-note {
+  bottom: calc(var(--gap) * 12);
+  cursor: default;
+  white-space: nowrap;
+}
+.viewer.idle .text-note {
+  opacity: 1;
+}
+@media (forced-colors: active) {
+  .text-line {
+    outline: 1px solid Highlight;
+  }
+  .text-selected {
+    forced-color-adjust: none;
+    background: Highlight;
+    opacity: 0.5;
+  }
+}
+
 /* --- movie mode: pure black, the picture fills the screen, controls over it --- */
 .viewer.movie {
   background: #000;
@@ -1509,6 +1554,88 @@ select {
 }
 .media-controls.over {
   background: rgb(0 0 0 / 0.6);
+}
+/* --- the small player (O): only the picture, play, the seek bar, mute and the way back --- */
+.viewer.mini {
+  background: #000;
+}
+.viewer.mini .viewer-overlay {
+  padding: var(--gap) calc(var(--gap) * 1.5);
+  background: rgb(0 0 0 / 0.6);
+  justify-content: flex-end;
+}
+.viewer.mini .viewer-overlay > :not(.viewer-buttons),
+.viewer.mini .viewer-buttons > :not([aria-label="Small player"], [aria-label="Close viewer"]) {
+  display: none;
+}
+.viewer.mini .viewer-buttons {
+  margin: 0;
+}
+.viewer.mini .media-controls {
+  gap: var(--gap);
+  padding: var(--gap) calc(var(--gap) * 1.5);
+}
+.viewer.mini .media-controls > :not(button:not([aria-label*="ettings"]), .seek-wrap),
+.viewer.mini .media-controls > button[aria-label*="ettings"],
+.viewer.mini .player-settings,
+.viewer.mini .seek-preview img {
+  display: none;
+}
+.viewer.mini .player-notes {
+  top: calc(var(--gap) * 10);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.viewer.mini .subtitle-layer {
+  bottom: 6%;
+  font-size: clamp(12px, 4.2vw, 20px);
+}
+
+/* --- skipping a series' intro (off until turned on in the settings) --- */
+.skip-intro {
+  position: absolute;
+  right: calc(var(--gap) * 4);
+  bottom: calc(56px + var(--gap) * 4);
+  z-index: 3;
+}
+.viewer.mini .skip-intro {
+  right: calc(var(--gap) * 2);
+  bottom: calc(40px + var(--gap) * 2);
+}
+/* --- film engine: the picture is drawn in a window under the page, seen where the page paints
+   nothing. Everything around the stage stays solid. --- */
+html.film-on,
+html.film-on body,
+html.film-on .shell,
+html.film-on .app,
+html.film-on .viewer {
+  background: transparent;
+}
+html.film-on .tabstrip,
+html.film-on .shell-top {
+  visibility: hidden;
+}
+html.film-on .media-player.film .video-stage {
+  box-shadow: 0 0 0 100vmax var(--bg);
+}
+/* The webview player over pure black: while it plays, controls and subtitles drawn over it do not
+   reach the screen (they do in a page capture), most likely because the video gets a screen layer
+   of its own. Rounded corners keep it with the rest of the page. */
+.media-player.movie .video-stage video {
+  border-radius: 1px;
+}
+.film-surface {
+  position: absolute;
+  inset: 0;
+}
+.film-surface.pannable {
+  cursor: grab;
+}
+.film-surface.pannable:active {
+  cursor: grabbing;
+}
+.viewer.idle .film-surface {
+  cursor: none;
 }
 /* Subtitles are drawn by Lumen (the track itself is hidden), so they stay on screen in every
    picture mode. In movie mode the controls lie over the picture: subtitles sit above them. */
@@ -1589,6 +1716,16 @@ select {
 .resume-note {
   padding-right: var(--gap);
 }
+.addon-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  font-variant-numeric: tabular-nums;
+}
+.addon-progress progress {
+  width: 140px;
+  accent-color: var(--accent);
+}
 /* Player settings (P): sound, subtitles, picture, window. */
 .player-settings {
   position: absolute;
@@ -1636,12 +1773,17 @@ select {
   gap: 4px;
 }
 .settings-row,
-.settings-field {
+.player-settings .settings-field {
   display: flex;
+  flex-direction: row;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--gap);
+}
+/* A sound device's name can be long. */
+.player-settings .settings-field .select {
+  max-width: 190px;
 }
 .settings-reset {
   align-self: flex-start;

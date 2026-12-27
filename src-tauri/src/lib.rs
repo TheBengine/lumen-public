@@ -15,6 +15,9 @@ pub mod ffmpeg;
 pub mod ffmpeg_commands;
 pub mod file_commands;
 pub mod fileops;
+pub mod addons;
+pub mod contact_sheet;
+pub mod film;
 pub mod frames;
 pub mod histogram;
 pub mod hover_commands;
@@ -24,14 +27,19 @@ pub mod image_clipboard;
 pub mod image_commands;
 pub mod image_header;
 pub mod image_view;
+pub mod intro;
 pub mod jumplist;
 pub mod launch;
 pub mod library;
 pub mod logfile;
+pub mod map_tiles;
 pub mod media_info;
+pub mod mini;
 pub mod movie;
 pub mod name_order;
+pub mod ocr;
 pub mod photo_info;
+pub mod photo_map;
 pub mod places;
 pub mod protocol;
 pub mod psd;
@@ -42,6 +50,8 @@ pub mod shell_thumb;
 pub mod sound_cache;
 pub mod sound_stream;
 pub mod start_places;
+pub mod speech;
+pub mod speech_commands;
 pub mod subtitle_store;
 pub mod tab_session;
 pub mod text_scale;
@@ -49,6 +59,7 @@ pub mod thumbs;
 pub mod tonemap;
 pub mod mp4_edits;
 pub mod transcode;
+pub mod tv;
 pub mod video_cache;
 pub mod video_commands;
 pub mod video_cut;
@@ -138,6 +149,7 @@ pub fn run() {
 
             let protocol_state = protocol::ProtocolState {
                 allow: Arc::new(protocol::AllowList::new()),
+                map_tiles: data_dir.join(map_tiles::FOLDER),
                 thumbs: Arc::new(thumbs::ThumbCache::new(data_dir.join("thumbs"))),
                 previews: protocol::PreviewCache::new(),
                 frames: protocol::PreviewCache::frames(),
@@ -154,8 +166,13 @@ pub fn run() {
             let allow = protocol_state.allow.clone();
             let cache = protocol_state.thumbs.clone();
             let hover = protocol_state.hover.clone();
+            let map_dir = protocol_state.map_tiles.clone();
             app.manage(protocol_state);
             app.manage(settings::DataDir(data_dir.clone()));
+            addons::init(&data_dir);
+            app.manage(film::Film::default());
+            app.manage(film::music::Music::default());
+            app.manage(speech::Speech::default());
             app.manage(subtitle_store::SubtitleStore::new(data_dir.join("subtitles")));
 
             let handle = app.handle().clone();
@@ -225,6 +242,7 @@ pub fn run() {
                 .spawn(move || {
                     cache.prune(THUMB_CACHE_MAX_BYTES);
                     hover.prune();
+                    map_tiles::prune(&map_dir, map_tiles::MAX_BYTES);
                 })?;
             std::thread::Builder::new()
                 .name("video-prune".into())
@@ -249,6 +267,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::open_folder,
+            mini::mini_player,
+            intro::find_intro,
+            intro::cancel_intro,
+            intro::get_skip_intro,
+            intro::set_skip_intro,
+            tv::tv_search,
+            tv::tv_play,
+            tv::tv_order,
             commands::close_view,
             commands::suspend_view,
             commands::focus_view,
@@ -291,6 +317,14 @@ pub fn run() {
             settings::cache_usage,
             settings::clear_cache,
             settings::about_info,
+            addons::addon_status,
+            addons::addon_install,
+            addons::addon_stop,
+            addons::addon_remove,
+            speech_commands::speech_listen,
+            speech_commands::speech_want,
+            speech_commands::speech_stop,
+            speech_commands::speech_save,
             edit_commands::edit_info,
             edit_commands::edit_infos,
             edit_commands::auto_adjust,
@@ -368,12 +402,17 @@ pub fn run() {
             file_commands::drag_out,
             file_commands::find_duplicates,
             file_commands::cancel_duplicates,
+            photo_map::photo_map_open,
+            photo_map::photo_map_close,
+            photo_map::photo_map_markers,
+            photo_map::photo_map_photos,
             file_commands::video_info,
             file_commands::photo_info,
             image_commands::image_header,
             image_commands::save_image_region,
             image_commands::copy_image,
             image_commands::keep_display_awake,
+            image_commands::image_text,
             image_commands::animation_info,
             image_commands::image_histogram,
             image_commands::set_wallpaper,
@@ -396,6 +435,30 @@ pub fn run() {
             ffmpeg_commands::cancel_sound,
             ffmpeg_commands::embedded_subtitles,
             ffmpeg_commands::cancel_subtitles,
+            film::music::music_open,
+            film::music::music_next,
+            film::music::music_sound,
+            film::music::music_set,
+            film::music::music_seek,
+            film::music::music_close,
+            film::music::music_devices,
+            audio_commands::sound_gain,
+            contact_sheet::save_contact_sheet,
+            film::film_status,
+            film::film_open,
+            film::film_close,
+            film::film_place,
+            film::film_set,
+            film::film_seek,
+            film::film_step,
+            film::film_add_subtitles,
+            film::film_sound,
+            film::film_picture,
+            film::film_get,
+            film::film_capture,
+            film::film_match_rate,
+            film::film_restore_rate,
+            film::film_power,
         ])
         // Files dropped from Explorer: the keys held and the dropped paths (only those are allowed).
         .on_window_event(|window, event| match event {

@@ -70,6 +70,7 @@ describe("codec and channel names", () => {
     expect(channelsLabel(6, "5.1(side)")).toBe("5.1");
     expect(channelsLabel(6, "5.1(back)")).toBe("5.1");
     expect(channelsLabel(6, "5.1")).toBe("5.1");
+    expect(channelsLabel(6, "unknown6")).toBe("5.1");
     expect(channelsLabel(8, "7.1")).toBe("7.1");
     expect(channelsLabel(8, "7.1(wide)")).toBe("7.1");
     expect(channelsLabel(8, "7.1(wide-side)")).toBe("7.1");
@@ -205,6 +206,7 @@ describe("details", () => {
     expect(hdrText("Dolby Vision", 5)).toContain("profile 5");
     expect(hdrText("Dolby Vision", 8)).toContain("HDR10");
     expect(hdrText("HLG", null)).toBe("HLG");
+    expect(hdrText("Dolby Vision", 5, true)).toBe("Dolby Vision profile 5");
   });
   it("knows which Windows-named codecs stay silent", () => {
     expect(silentCodec("Dolby Digital Plus")).toBe("Dolby Digital Plus");

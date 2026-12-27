@@ -203,6 +203,8 @@ describe("the Settings dialog", () => {
       onToggleHidden={() => {}}
       privateWindow={false}
       onTogglePrivate={() => {}}
+      photoMap={false}
+      onPhotoMap={() => {}}
       onSetDefault={() => {}}
       onShowLog={() => {}}
       notify={notify}

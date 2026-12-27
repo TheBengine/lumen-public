@@ -6,6 +6,7 @@ pub mod decode;
 pub mod encode;
 pub mod ffmpeg_reader;
 pub mod levels;
+pub mod loudness;
 pub mod limiter;
 pub mod mf;
 pub mod mix;

@@ -16,6 +16,7 @@ const ctx: ActionContext = {
   split: false,
   twoPanes: false,
   canSplit: true,
+  photoMap: false,
 };
 
 describe("buildActions", () => {
@@ -53,6 +54,13 @@ describe("buildActions", () => {
     const split = actions.find((a) => a.id === "split")!;
     expect(split.title(ctx)).toBe("Two folders side by side");
     expect(split.title({ ...ctx, split: true })).toBe("Close the second pane");
+  });
+
+  it("offers the photo map only when it is turned on, in a folder", () => {
+    const on = (c: ActionContext) => actions.filter((a) => a.when(c)).map((a) => a.id);
+    expect(on(ctx)).not.toContain("photo-map");
+    expect(on({ ...ctx, photoMap: true })).toContain("photo-map");
+    expect(on({ ...ctx, photoMap: true, inFolder: false })).not.toContain("photo-map");
   });
 
   it("titles follow the state", () => {

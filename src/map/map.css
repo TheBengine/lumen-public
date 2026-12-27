@@ -1,0 +1,197 @@
+/* Photos on map: one large dialog; the map is darkened so the photos stay the brightest thing. */
+.dialog.photo-map {
+  width: calc(100vw - 32px);
+  height: calc(100vh - 64px);
+  overflow: hidden;
+}
+.map-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap) calc(var(--gap) * 3);
+}
+.map-close {
+  margin-left: auto;
+  background: var(--surface);
+}
+.map-area,
+.map-empty {
+  position: relative;
+  flex: 1;
+  min-height: 160px;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.map-area {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.map-area.dragging {
+  cursor: grabbing;
+}
+.map-area:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.map-tiles {
+  position: absolute;
+  inset: 0;
+  /* OpenStreetMap's light map as a calm dark one: lightness turned over, the hues kept. */
+  filter: invert(1) hue-rotate(180deg) saturate(0.45) brightness(0.85) contrast(0.88);
+}
+.map-tile {
+  position: absolute;
+  width: 256px;
+  height: 256px;
+  overflow: hidden;
+}
+.map-tile img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 256px;
+  height: 256px;
+  max-width: none;
+  pointer-events: none;
+}
+.map-tile img.waiting {
+  opacity: 0;
+}
+.map-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 48px;
+  height: 48px;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--text);
+  cursor: pointer;
+}
+.map-marker img,
+.map-strip img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.map-marker[aria-pressed="true"] {
+  background: var(--accent);
+}
+.map-marker:hover,
+.map-marker:focus-visible,
+.map-marker[aria-pressed="true"] {
+  z-index: 1;
+}
+.map-marker:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.map-count {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.75rem;
+  line-height: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.map-zoom {
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--gap) * 2);
+  right: calc(var(--gap) * 2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.map-zoom .btn {
+  justify-content: center;
+  width: 30px;
+  padding: 0;
+  font-size: 1rem;
+}
+.map-note {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(var(--gap) * 6);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--gap) * 2);
+  margin: 0;
+  padding: var(--gap) calc(var(--gap) * 2);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transform: translateX(-50%);
+}
+.map-credit {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  bottom: 0;
+  padding: 2px 8px;
+  border: 0;
+  border-top-left-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.6875rem;
+  cursor: pointer;
+}
+.map-credit:hover {
+  color: var(--text);
+}
+.map-photos {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+.map-photos-head {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--gap) * 2);
+  min-height: 30px;
+  color: var(--text-muted);
+}
+.map-photos-head .btn {
+  background: var(--surface);
+  color: var(--text);
+}
+.map-strip {
+  display: flex;
+  gap: var(--gap);
+  margin: 0;
+  padding: 2px 2px var(--gap);
+  overflow-x: auto;
+  list-style: none;
+}
+.map-strip button {
+  display: block;
+  width: 96px;
+  height: 96px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: var(--bg);
+  cursor: pointer;
+}
+.map-strip button:focus-visible {
+  outline: 2px solid var(--accent);
+}
+@media (forced-colors: active) {
+  .map-marker {
+    border: 1px solid ButtonText;
+  }
+  .map-marker[aria-pressed="true"] {
+    border: 2px solid Highlight;
+  }
+}

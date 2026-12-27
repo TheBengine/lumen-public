@@ -198,6 +198,8 @@ export function useSoundTracks({ entry, video, probe, source, enabled, osd }: Ar
   return {
     options,
     selected: current,
+    /** The chosen track's number in the file, when FFmpeg told. */
+    stream: options.find((o) => o.key === current)?.stream ?? null,
     choose,
     readNative,
     /** The separate sound file to play in sync; null while the element's own sound plays. */

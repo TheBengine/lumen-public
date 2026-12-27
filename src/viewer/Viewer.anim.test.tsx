@@ -39,7 +39,7 @@ vi.mock("./ImageView", async () => {
     },
   };
 });
-vi.mock("./MediaPlayer", () => ({ default: () => <div className="media-player" /> }));
+vi.mock("./VideoPlayer", () => ({ default: () => <div className="media-player" /> }));
 vi.mock("./CompareView", () => ({ default: () => <div className="compare" /> }));
 vi.mock("./InfoPanel", () => ({ default: () => <aside className="info-panel" /> }));
 vi.mock("./player/MediaInfoPanel", () => ({ default: () => <aside className="info-panel" /> }));

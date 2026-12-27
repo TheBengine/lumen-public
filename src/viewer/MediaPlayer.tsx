@@ -9,26 +9,32 @@ import { createSeeker, DEFAULT_FRAME_S, frameStepTime, grabPng, observeFrame, on
 import type { Shot } from "./capture";
 import type { PlayerAction } from "./keys";
 import ViewerError from "./ViewerError";
-import { loopTarget, NO_AB, setA, setB, type AB } from "./player/abRepeat";
-import { chapterIndexAt, chapterLabel, nextChapterStart, prevChapterStart } from "./player/chapters";
 import { delayLabel } from "./player/cues";
 import GoToDialog from "./player/GoToDialog";
 import Osd, { useOsd } from "./player/Osd";
 import PlayerControls, { SPEEDS } from "./player/PlayerControls";
 import SettingsPanel from "./player/SettingsPanel";
-import { createWheelSteps, DEFAULT_SOUND, stepVolume, usableDelay, VOLUME_STEP, type SoundSettings } from "./player/sound";
-import { storedVolume, storeVolume } from "./player/storedVolume";
-import { jumpLabel, positionLabel } from "./player/time";
+import SkipIntro from "./player/SkipIntro";
+import { sessionSound, usableDelay, type SoundSettings } from "./player/sound";
+import { soundPrefs, storeSoundPrefs } from "./player/soundPrefs";
+import { positionLabel } from "./player/time";
 import { useAudioGraph } from "./player/useAudioGraph";
 import { useMediaProbe } from "./player/useMediaProbe";
 import { useMediaSession } from "./player/useMediaSession";
+import TvSection, { TvNote } from "./tv/TvSection";
+import { useTv } from "./tv/useTv";
 import { usePicture } from "./player/usePicture";
 import { usePlayableSource } from "./player/usePlayableSource";
+import { usePlayerActions } from "./player/usePlayerActions";
 import { useSoundHold } from "./player/soundHold";
 import { useResume } from "./player/useResume";
 import { useSidecarSync } from "./player/useSidecarSync";
+import { useSoundGain } from "./player/useSoundGain";
 import { useSoundTracks } from "./player/useSoundTracks";
+import { SPEECH_KEY } from "./player/speechApi";
+import { SpeechLayer, SpeechNote, SpeechSettings, useSpeech, useSpeechOption } from "./player/speech";
 import { useSubtitles } from "./player/useSubtitles";
+import { useVolume } from "./player/useVolume";
 
 export interface PlayerHandle {
   toggle(): void;
@@ -41,11 +47,7 @@ export interface PlayerHandle {
   escape(): boolean;
 }
 
-/** Boost, night mode and voice boost carry over to the next file for the rest of the session. */
-const sessionSound: Omit<SoundSettings, "delayMs"> = { boost: DEFAULT_SOUND.boost, night: DEFAULT_SOUND.night, voice: DEFAULT_SOUND.voice };
-
-/** Video or audio with custom controls. Remount per file. */
-interface Props {
+export interface PlayerProps {
   entry: Entry;
   handle: Ref<PlayerHandle>;
   /** A click on the empty area around the video (or the audio art). */
@@ -54,6 +56,9 @@ interface Props {
   onToggleFullscreen(): void;
   /** A sound, or a video in movie mode, played to its end (other videos loop). */
   onEnded?(): void;
+  /** What follows a sound (null: nothing, or not without a wait) and the play order around it (useSoundQueue). */
+  next?: string | null;
+  order?: string[] | null;
   /** Playback started (true) or paused or ended (false). */
   onPlaying?(playing: boolean): void;
   /** Movie mode: no loop, controls over the picture, the next video follows. */
@@ -67,6 +72,7 @@ interface Props {
   onLayoutChange?(): void;
 }
 
+/** Video or audio with custom controls, played by the webview. Remount per file. */
 export default function MediaPlayer({
   entry,
   handle,
@@ -80,7 +86,8 @@ export default function MediaPlayer({
   alwaysOnTop,
   onAlwaysOnTop,
   onLayoutChange,
-}: Props) {
+  order = null,
+}: PlayerProps) {
   const media = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   const [el, setEl] = useState<(HTMLVideoElement & HTMLAudioElement) | null>(null);
   const mediaRef = useCallback((node: (HTMLVideoElement & HTMLAudioElement) | null) => {
@@ -90,29 +97,39 @@ export default function MediaPlayer({
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolumeState] = useState(storedVolume);
-  const [muted, setMuted] = useState(false);
-  const setVolume = (v: number) => {
-    setVolumeState(v);
-    storeVolume(v);
-  };
-  const [speed, setSpeed] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   const { text: osdText, show: osd } = useOsd();
+  const tv = useTv(entry.path, {
+    now: () => seeker.target(),
+    pause: () => media.current?.pause(),
+    back: (t) => seekHere(t),
+    audio: () => Math.max(0, tracks.options.findIndex((o) => o.key === tracks.selected)),
+    subtitles: () => {
+      const key = subs.selected;
+      return key === "" || key === SPEECH_KEY ? null : key.startsWith("f:") ? { file: key.slice(2) } : { stream: Number(key.slice(2)) };
+    },
+  });
+  const onTv = tv.status;
+  const vol = useVolume(osd, false, tv.volume);
+  const { volume, muted } = vol;
+  const [speed, setSpeed] = useState(1);
 
   const isVideo = entry.kind === "video";
+  const [even, setEven] = useState(() => soundPrefs().even);
+  const loudness = useSoundGain({ path: isVideo ? null : entry.path, order, what: "now", on: even && !isVideo });
   const { source, percent, retryConverted } = usePlayableSource(entry, () => setError("Can't play this file."));
   const probe = useMediaProbe(entry);
   const chapters = probe.state === "ready" ? probe.probe.chapters : [];
 
   // Seeks never queue up: a held key or a dragged slider always goes for the newest position.
   const seeker = useRef(createSeeker(() => media.current)).current;
-  const seekTo = (t: number) => {
+  const seekHere = (t: number) => {
     seeker.seek(t);
     setTime(t);
   };
-  const resume = useResume(entry.path, isVideo, media, seekTo);
+  const seekTo = (t: number) => (onTv ? tv.seek(t) : seekHere(t));
+  const resume = useResume(entry.path, isVideo, media, seekHere);
   // A sound's file rewritten (tags): let go of it meanwhile, then go on from the same moment.
   const hold = useSoundHold({
     path: entry.path,
@@ -128,7 +145,8 @@ export default function MediaPlayer({
   // --- sound tracks, subtitles, picture ---
   const video = isVideo ? el : null;
   const tracks = useSoundTracks({ entry, video, probe, source, enabled: isVideo, osd });
-  const subs = useSubtitles({ entry, video, probe, enabled: isVideo, source, osd });
+  const subs = useSubtitles({ entry, video, probe, enabled: isVideo, source, osd, speech: useSpeechOption() });
+  const speech = useSpeech({ path: entry.path, on: isVideo && subs.selected === SPEECH_KEY, stream: tracks.stream, time, delayMs: subs.delayMs, osd });
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const picture = usePicture(stage, video, probe.state === "ready" ? (probe.probe.video?.displayAspect ?? null) : null, osd);
 
@@ -148,6 +166,7 @@ export default function MediaPlayer({
     if (Object.keys(rest).length === 0) return;
     const next = { ...boostEtc, ...rest };
     Object.assign(sessionSound, next);
+    if (rest.eq) storeSoundPrefs({ eq: rest.eq });
     setBoostEtc(next);
     if (rest.boost !== undefined) osd(`Volume boost ${Math.round(rest.boost * 100)} %`);
     if (rest.night !== undefined) osd(rest.night ? "Night mode on" : "Night mode off");
@@ -155,31 +174,21 @@ export default function MediaPlayer({
   };
   useEffect(() => {
     if (!el) return;
-    el.volume = volume;
-    el.muted = muted || tracks.ownSoundOff;
-  }, [el, volume, muted, tracks.ownSoundOff]);
+    el.volume = vol.own;
+    el.muted = vol.ownMuted || tracks.ownSoundOff;
+  }, [el, vol.own, vol.ownMuted, tracks.ownSoundOff]);
   useEffect(() => {
     if (!side) return;
-    side.volume = volume;
-    side.muted = muted;
-  }, [side, volume, muted]);
-  useAudioGraph(el, sidecar, sound);
+    side.volume = vol.own;
+    side.muted = vol.ownMuted;
+  }, [side, vol.own, vol.ownMuted]);
+  useAudioGraph(el, sidecar, sound, loudness.gain ?? 0);
   useSidecarSync(video, sidecar, usableDelay(delayMs, true));
 
-  // --- A-B repeat, dialogs ---
-  const [ab, setAb] = useState<AB>(NO_AB);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [goToOpen, setGoToOpen] = useState(false);
-  const layoutChanged = useRef(onLayoutChange);
-  layoutChanged.current = onLayoutChange;
-  const settingsShown = useRef(settingsOpen);
-  useEffect(() => {
-    if (settingsShown.current === settingsOpen) return;
-    settingsShown.current = settingsOpen;
-    layoutChanged.current?.();
-  }, [settingsOpen]);
-
+  // --- keys, wheel, A-B repeat, dialogs ---
+  const frame = useRef<number | null>(null); // measured seconds per frame
   const toggle = () => {
+    if (onTv) return tv.toggle();
     const m = media.current;
     if (!m) return;
     if (m.paused) {
@@ -190,110 +199,31 @@ export default function MediaPlayer({
       });
     } else m.pause();
   };
-  const frame = useRef<number | null>(null); // measured seconds per frame
-  const end = () => {
-    const d = media.current?.duration ?? NaN;
-    return Number.isFinite(d) ? d : Infinity;
-  };
-  const seekBy = (s: number) => {
-    const to = Math.max(0, Math.min(end(), seeker.target() + s));
-    seekTo(to);
-    osd(`${jumpLabel(s)} · ${positionLabel(to)}`);
-  };
-  const changeVolume = (d: number) => {
-    const v = stepVolume(volume, d);
-    setVolume(v);
-    if (muted && d > 0) setMuted(false);
-    osd(`Volume ${Math.round(v * 100)} %`);
-  };
-  const toggleMute = () => {
-    setMuted(!muted);
-    osd(muted ? `Sound on · ${Math.round(volume * 100)} %` : "Muted");
-  };
-  const changeSpeed = (s: number) => {
-    if (media.current) media.current.playbackRate = s;
-    setSpeed(s);
-    osd(`Speed ${s}×`);
-  };
-  const act = (action: PlayerAction) => {
-    const m = media.current;
-    if (!m) return;
-    const at = SPEEDS.indexOf(m.playbackRate);
-    const speedIndex = at < 0 ? SPEEDS.indexOf(1) : at;
-    const now = seeker.target();
-    switch (action) {
-      case "framePrev":
-      case "frameNext":
-        if (!isVideo) return;
-        // Pausing also stops a separate sound file (it follows the video's pause).
-        m.pause();
-        seekTo(frameStepTime(now, action === "frameNext" ? 1 : -1, frame.current ?? DEFAULT_FRAME_S, m.duration));
-        return;
-      case "seekBack":
-        return seekBy(-5);
-      case "seekForward":
-        return seekBy(5);
-      case "seekBackLong":
-        return seekBy(-30);
-      case "seekForwardLong":
-        return seekBy(30);
-      case "volumeUp":
-        return changeVolume(VOLUME_STEP);
-      case "volumeDown":
-        return changeVolume(-VOLUME_STEP);
-      case "mute":
-        return toggleMute();
-      case "slower":
-        return changeSpeed(SPEEDS[Math.max(0, speedIndex - 1)]);
-      case "faster":
-        return changeSpeed(SPEEDS[Math.min(SPEEDS.length - 1, speedIndex + 1)]);
-      case "speedReset":
-        return changeSpeed(1);
-      case "restart":
-        seekTo(0);
-        osd("0:00");
-        return;
-      case "goTo":
-        setGoToOpen(true);
-        return;
-      case "abA": {
-        const next = setA(ab, now);
-        setAb(next);
-        osd(next.b !== null ? `A-B repeat ${positionLabel(now)} – ${positionLabel(next.b)}` : `A: ${positionLabel(now)}`);
-        return;
-      }
-      case "abB": {
-        const next = setB(ab, now);
-        if (next === ab) return osd("B must come after A");
-        setAb(next);
-        osd(`A-B repeat ${positionLabel(next.a ?? 0)} – ${positionLabel(now)}`);
-        return;
-      }
-      case "abClear":
-        setAb(NO_AB);
-        osd("A-B repeat off");
-        return;
-      case "subDelayDown":
-      case "subDelayUp":
-        // Ctrl + F1 / F2. Also with no track on: the OSD says so, the delay waits for the next track.
-        if (isVideo) subs.changeDelay(action === "subDelayUp" ? 100 : -100);
-        return;
-      case "aspect":
-        if (isVideo) picture.cycleAspect();
-        return;
-      case "settings":
-        setSettingsOpen((o) => !o);
-    }
-  };
-  const chapter = (dir: 1 | -1) => {
-    if (chapters.length === 0) return false;
-    const now = seeker.target();
-    const to = dir > 0 ? nextChapterStart(chapters, now) : prevChapterStart(chapters, now);
-    if (to === null) return false;
-    seekTo(to);
-    osd(chapterLabel(chapters, chapterIndexAt(chapters, to)));
-    return true;
-  };
+  const actions = usePlayerActions({
+    media: () => media.current,
+    now: () => onTv?.time ?? seeker.target(),
+    seekTo,
+    osd,
+    isVideo,
+    chapters,
+    speeds: SPEEDS,
+    speed,
+    setSpeed: (s) => {
+      if (media.current) media.current.playbackRate = s;
+      setSpeed(s);
+    },
+    stepFrame: (dir) => {
+      const m = media.current;
+      if (!m || onTv) return;
+      // Pausing also stops a separate sound file (it follows the video's pause).
+      m.pause();
+      seekTo(frameStepTime(seeker.target(), dir, frame.current ?? DEFAULT_FRAME_S, m.duration));
+    },
+    changeSubDelay: subs.changeDelay,
+    cycleAspect: picture.cycleAspect,
+    onLayoutChange,
+    volume: vol,
+  });
   const capture = () => {
     const m = media.current;
     if (!isVideo || !m || m.videoWidth === 0 || m.readyState < 2) return null;
@@ -302,29 +232,25 @@ export default function MediaPlayer({
   };
   useImperativeHandle(handle, () => ({
     toggle,
-    act,
+    act: actions.act,
     capture,
-    chapter,
-    escape: () => {
-      if (!settingsOpen) return false;
-      setSettingsOpen(false);
-      return true;
-    },
+    chapter: actions.chapter,
+    escape: actions.escape,
   }));
 
   useMediaSession({
     title: entry.name,
     media: el,
-    time,
+    time: onTv?.time ?? time,
     duration,
     rate: speed,
-    playing,
+    playing: onTv ? onTv.state !== "paused" : playing,
     onPrev,
     onNext,
-    seekBy,
+    seekBy: actions.seekBy,
     seekTo,
     toggle: (play) => {
-      if (media.current && media.current.paused === play) toggle();
+      if (onTv ? (onTv.state === "paused") === play : media.current?.paused === play) toggle();
     },
   });
 
@@ -354,16 +280,6 @@ export default function MediaPlayer({
     };
   }, []);
 
-  // The mouse wheel over the player changes the volume (Ctrl + wheel stays the app's zoom).
-  const wheelSteps = useRef(createWheelSteps()).current;
-  const onWheel = (e: React.WheelEvent) => {
-    if (e.ctrlKey) return;
-    const t = e.target as HTMLElement;
-    if (t.closest("input, select, textarea, .player-settings")) return;
-    const steps = wheelSteps(e.deltaY, e.deltaMode);
-    if (steps !== 0) changeVolume(steps * VOLUME_STEP);
-  };
-
   if (error || source === "converting") {
     return (
       <div className="media-player">
@@ -392,7 +308,7 @@ export default function MediaPlayer({
       ? source === "converted"
         ? videoUrl(entry.path, entry.modifiedMs)
         : fileUrl(entry.path)
-      : hold.held
+      : hold.held || loudness.waiting
         ? undefined
         : (source === "converted" ? audioUrl : fileUrl)(entry.path, hold.version),
     autoPlay: true,
@@ -426,8 +342,8 @@ export default function MediaPlayer({
       const m = media.current;
       if (!m || hold.holding.current) return;
       resume.track(m);
-      const back = m.seeking ? null : loopTarget(ab, m.currentTime);
-      if (back !== null) seekTo(back);
+      const back = m.seeking ? null : actions.loopBack(m.currentTime);
+      if (back !== null) seekHere(back);
       else setTime(seeker.target());
     },
     onDurationChange: () => {
@@ -449,7 +365,7 @@ export default function MediaPlayer({
       onClick={(e) => {
         if (e.target === e.currentTarget) onBackgroundClick();
       }}
-      onWheel={onWheel}
+      onWheel={vol.onWheel}
     >
       {isVideo ? (
         <div
@@ -476,6 +392,7 @@ export default function MediaPlayer({
             onDoubleClick={onToggleFullscreen}
           />
           <div className={`subtitle-layer size-${subs.size}`} ref={subs.layerRef} />
+          <SpeechLayer speech={speech} size={subs.size} />
         </div>
       ) : (
         <>
@@ -497,7 +414,9 @@ export default function MediaPlayer({
         />
       )}
       <Osd text={osdText} />
+      {isVideo && <SkipIntro path={entry.path} time={onTv?.time ?? time} duration={knownDuration} onSkip={seekTo} />}
       <div className="player-notes">
+        <TvNote tv={tv} />
         {resume.resumedAt !== null && (
           <div className="resume-note" role="status">
             Resumed at {formatDuration(resume.resumedAt)}
@@ -518,6 +437,7 @@ export default function MediaPlayer({
             Preparing {preparing.name} sound… {preparing.percent} %
           </div>
         )}
+        <SpeechNote speech={speech} />
         {subs.loading && (
           <div className="player-note" role="status">
             Loading subtitles…{subs.loading.percent > 0 ? ` ${subs.loading.percent} %` : ""}
@@ -529,47 +449,48 @@ export default function MediaPlayer({
           </div>
         )}
       </div>
-      {settingsOpen && (
+      {actions.settingsOpen && (
         <SettingsPanel
           isVideo={isVideo}
           sound={sound}
           onSound={changeSound}
           sidecar={sidecar !== null}
           subtitles={{ on: subs.showing, size: subs.size, setSize: subs.setSize, delayMs: subs.delayMs, changeDelay: subs.changeDelay }}
+          speech={<SpeechSettings speech={speech} />}
           picture={picture}
+          even={isVideo ? undefined : { on: even, set: (on) => setEven(storeSoundPrefs({ even: on }).even) }}
           alwaysOnTop={alwaysOnTop}
           onAlwaysOnTop={onAlwaysOnTop}
-          onClose={() => setSettingsOpen(false)}
+          tv={isVideo ? <TvSection tv={tv} speech={subs.selected === SPEECH_KEY} /> : undefined}
+          onContactSheet={isVideo ? () => actions.contactSheet(entry.path) : undefined}
+          onClose={() => actions.setSettingsOpen(false)}
         />
       )}
-      {goToOpen && (
+      {actions.goToOpen && (
         <GoToDialog
-          time={time}
+          time={onTv?.time ?? time}
           duration={knownDuration}
           onGo={(t) => {
             seekTo(t);
             osd(positionLabel(t));
           }}
-          onClose={() => setGoToOpen(false)}
+          onClose={() => actions.setGoToOpen(false)}
         />
       )}
       <PlayerControls
         over={movie}
-        playing={playing}
+        playing={onTv ? onTv.state !== "paused" : playing}
         onToggle={toggle}
-        time={time}
+        time={onTv?.time ?? time}
         duration={knownDuration}
         onSeek={seekTo}
         chapters={chapters}
-        ab={ab}
+        ab={actions.ab}
         previewPath={isVideo ? entry.path : null}
         volume={volume}
         muted={muted}
-        onVolume={(v) => {
-          setVolume(v);
-          if (muted) setMuted(false);
-        }}
-        onMute={toggleMute}
+        onVolume={vol.slide}
+        onMute={vol.toggleMute}
         subtitles={subs.options}
         subtitle={subs.selected}
         onSubtitle={subs.choose}
@@ -577,9 +498,9 @@ export default function MediaPlayer({
         track={tracks.selected}
         onTrack={(key) => tracks.choose(key)}
         speed={speed}
-        onSpeed={changeSpeed}
-        settingsOpen={settingsOpen}
-        onSettings={() => setSettingsOpen((o) => !o)}
+        onSpeed={actions.changeSpeed}
+        settingsOpen={actions.settingsOpen}
+        onSettings={() => actions.setSettingsOpen((o) => !o)}
       />
     </div>
   );

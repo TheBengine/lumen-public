@@ -92,7 +92,7 @@ export type StartupMode = "lastFolder" | "startScreen";
 export const getShellSettings = () => invoke<{ startup: StartupMode }>("get_shell_settings");
 export const setStartupMode = (mode: StartupMode) => invoke<null>("set_startup_mode", { mode });
 
-export type CacheKind = "thumbs" | "videos" | "sounds" | "soundTracks" | "videoPreviews";
+export type CacheKind = "thumbs" | "videos" | "sounds" | "soundTracks" | "videoPreviews" | "map";
 /** Bytes per cache under %LOCALAPPDATA%\Lumen. */
 export type CacheUsage = Record<CacheKind, number>;
 export const cacheUsage = () => invoke<CacheUsage>("cache_usage");
@@ -106,6 +106,8 @@ export interface AboutInfo {
   logPath: string | null;
   /** FFmpeg's version; null when it is not found. */
   ffmpeg: string | null;
+  /** The film engine's version; null when it is not installed. */
+  filmEngine: string | null;
 }
 export const aboutInfo = () => invoke<AboutInfo>("about_info");
 

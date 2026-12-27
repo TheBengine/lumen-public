@@ -32,6 +32,8 @@ interface Props {
   tracks: Choice[];
   track: string;
   onTrack(key: string): void;
+  /** The speeds in the menu. */
+  speeds?: number[];
   speed: number;
   onSpeed(s: number): void;
   settingsOpen: boolean;
@@ -110,7 +112,7 @@ export default function PlayerControls(p: Props) {
           e.currentTarget.blur();
         }}
       >
-        {SPEEDS.map((s) => (
+        {(p.speeds ?? SPEEDS).map((s) => (
           <option key={s} value={s}>
             {s}x
           </option>

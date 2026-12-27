@@ -28,6 +28,21 @@
   !insertmacro ${_MACRO} "mkv"
   !insertmacro ${_MACRO} "avi"
   !insertmacro ${_MACRO} "wmv"
+  !insertmacro ${_MACRO} "m4v"
+  !insertmacro ${_MACRO} "m2ts"
+  !insertmacro ${_MACRO} "m2t"
+  !insertmacro ${_MACRO} "mpg"
+  !insertmacro ${_MACRO} "mpeg"
+  !insertmacro ${_MACRO} "m2v"
+  !insertmacro ${_MACRO} "vob"
+  !insertmacro ${_MACRO} "flv"
+  !insertmacro ${_MACRO} "f4v"
+  !insertmacro ${_MACRO} "3gp"
+  !insertmacro ${_MACRO} "3g2"
+  !insertmacro ${_MACRO} "ogv"
+  !insertmacro ${_MACRO} "asf"
+  !insertmacro ${_MACRO} "divx"
+  !insertmacro ${_MACRO} "mxf"
   ; audio
   !insertmacro ${_MACRO} "mp3"
   !insertmacro ${_MACRO} "aac"
@@ -107,6 +122,11 @@
 ; removed by name, never the folder recursively, so a custom install folder cannot lose user files.
 ; The variable names match Tauri's generated installer.nsi (Section Uninstall).
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; Add-ons are programs and models Lumen fetched, not the user's data: they always go.
+  ${If} $UpdateMode <> 1
+    SetShellVarContext current
+    RMDir /r "$LOCALAPPDATA\Lumen\addons"
+  ${EndIf}
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
     SetShellVarContext current

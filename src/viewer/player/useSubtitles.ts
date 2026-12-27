@@ -5,29 +5,12 @@ import { cancelSubtitles, embeddedSubtitles, findSubtitles, onSubtitlesProgress,
 import type { Entry } from "../../lib/types";
 import { isSubSize, shiftedCue, stepDelay, subDelayOsd, type CueTimes, type SubSize } from "./cues";
 import { embeddedSubLabel, externalSubLabel, normLang, subtitleOsd } from "./labels";
+import { storedSubtitleLanguage, storedSubtitleSize, storeSubtitleLanguage, storeSubtitleSize } from "./storedSubtitles";
+import { SPEECH_KEY } from "./speechApi";
 import type { ProbeState } from "./useMediaProbe";
 
-const SUB_LANG_KEY = "lumen.subtitleLanguage";
 /** A read that takes longer than this shows "Loading subtitles…" (one from memory is instant). */
 const LOADING_NOTE_MS = 300;
-const SUB_SIZE_KEY = "lumen.subtitleSize";
-
-function stored(key: string): string | null {
-  try {
-    return window.localStorage.getItem(key);
-  } catch (e) {
-    console.error("reading a stored setting failed", key, e);
-    return null;
-  }
-}
-function store(key: string, value: string | null) {
-  try {
-    if (value === null) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, value);
-  } catch (e) {
-    console.error("storing a setting failed", key, e);
-  }
-}
 
 export interface SubOption {
   /** "f:<path>" for a file, "e:<stream index>" for a stream inside the video. */
@@ -44,9 +27,11 @@ interface Args {
   /** Changes when the element loads another source (tracks are added again). */
   source: string;
   osd(text: string): void;
+  /** "From the speech", when that add-on is installed. */
+  speech: SubOption[];
 }
 
-export function useSubtitles({ entry, video, probe, enabled, source, osd }: Args) {
+export function useSubtitles({ entry, video, probe, enabled, source, osd, speech }: Args) {
   const [files, setFiles] = useState<Subtitle[]>([]);
   const [filesKnown, setFilesKnown] = useState(false);
   useEffect(() => {
@@ -55,7 +40,8 @@ export function useSubtitles({ entry, video, probe, enabled, source, osd }: Args
     findSubtitles(entry.path).then(
       (list) => {
         if (!live) return;
-        setFiles(list);
+        // Subtitles drawn as pictures need the film engine.
+        setFiles(list.filter((f) => !/\.(sup|idx)$/i.test(f.path)));
         setFilesKnown(true);
       },
       (e) => {
@@ -72,6 +58,7 @@ export function useSubtitles({ entry, video, probe, enabled, source, osd }: Args
   const options: SubOption[] = [
     ...files.map((s) => ({ key: `f:${s.path}`, label: externalSubLabel(s), lang: normLang(s.lang ?? s.label) })),
     ...embedded.map((s) => ({ key: `e:${s.index}`, label: embeddedSubLabel(s), lang: normLang(s.language) })),
+    ...speech,
   ];
 
   // The language picked last time comes on by itself; otherwise a forced default stream does.
@@ -81,7 +68,7 @@ export function useSubtitles({ entry, video, probe, enabled, source, osd }: Args
   useEffect(() => {
     if (autoDone.current || !enabled || !probeSettled || !filesKnown) return;
     autoDone.current = true;
-    const lang = normLang(stored(SUB_LANG_KEY));
+    const lang = normLang(storedSubtitleLanguage());
     const match = lang ? options.find((o) => o.lang === lang) : undefined;
     const forced = embedded.find((s) => s.forced && s.isDefault);
     if (match) setSelected(match.key);
@@ -94,7 +81,7 @@ export function useSubtitles({ entry, video, probe, enabled, source, osd }: Args
     (key: string) => {
       setSelected(key);
       const o = options.find((x) => x.key === key);
-      store(SUB_LANG_KEY, o ? o.lang : null);
+      if (key !== SPEECH_KEY) storeSubtitleLanguage(o ? o.lang : null);
       osd(subtitleOsd(o ? o.label : null));
     },
     [options, osd],
@@ -116,12 +103,12 @@ export function useSubtitles({ entry, video, probe, enabled, source, osd }: Args
   );
 
   const [size, setSizeState] = useState<SubSize>(() => {
-    const v = stored(SUB_SIZE_KEY);
+    const v = storedSubtitleSize();
     return isSubSize(v) ? v : "normal";
   });
   const setSize = useCallback((s: SubSize) => {
     setSizeState(s);
-    store(SUB_SIZE_KEY, s);
+    storeSubtitleSize(s);
   }, []);
 
   // The cues on screen, drawn into the layer (VTTCue's own safe HTML: italics, bold, …).
@@ -163,7 +150,7 @@ export function useSubtitles({ entry, video, probe, enabled, source, osd }: Args
   const [loading, setLoading] = useState<{ percent: number } | null>(null);
   const pending = useRef(0);
   useEffect(() => {
-    if (!video || !selected) return;
+    if (!video || !selected || selected === SPEECH_KEY) return;
     let live = true;
     let url = "";
     let el: HTMLTrackElement | null = null;

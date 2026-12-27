@@ -193,7 +193,9 @@ pub struct Subtitle {
     pub lang: Option<String>,
 }
 
-const SUBTITLE_EXTS: [&str; 4] = ["srt", "vtt", "ass", "ssa"];
+const SUBTITLE_EXTS: [&str; 6] = ["srt", "vtt", "ass", "ssa", "sup", "idx"];
+/// Subtitles drawn as pictures (Blu-ray, DVD): only the film engine shows them.
+const PICTURE_SUBTITLE_EXTS: [&str; 2] = ["sup", "idx"];
 /// Folders next to a film that hold its subtitles.
 const SUBTITLE_DIRS: [&str; 3] = ["subs", "subtitles", "sub"];
 
@@ -474,8 +476,8 @@ pub fn to_webvtt(text: &str) -> String {
 /// The WebVTT text of a subtitle file.
 pub fn read_subtitles(path: &Path) -> Result<String, MediaError> {
     let ext = lower_ext(path);
-    if !is_subtitle(path) {
-        return Err(MediaError::Unsupported(format!("{ext} is not a subtitle file")));
+    if !is_subtitle(path) || PICTURE_SUBTITLE_EXTS.contains(&ext.as_str()) {
+        return Err(MediaError::Unsupported(format!("{ext} is not a text subtitle file")));
     }
     let md = std::fs::metadata(path)?;
     if md.len() > MAX_SUBTITLE_BYTES {
@@ -488,6 +490,19 @@ pub fn read_subtitles(path: &Path) -> Result<String, MediaError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picture_subtitles_are_found_but_not_read_as_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path().join("Film.mkv");
+        for name in ["Film.mkv", "Film.da.sup", "Film.idx", "Film.sub"] {
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        let found = find_subtitles(&film).unwrap();
+        let names: Vec<_> = found.iter().map(|s| (s.label.as_str(), s.lang.as_deref())).collect();
+        assert_eq!(names, [("da", Some("da")), ("Subtitles", None)]);
+        assert!(matches!(read_subtitles(&dir.path().join("Film.da.sup")), Err(MediaError::Unsupported(_))));
+    }
     use std::fs;
 
     #[test]

@@ -38,6 +38,8 @@ export interface TopBarProps {
   onSettings(): void;
   /** Duplicate photos in the open folder. */
   onFindDuplicates(): void;
+  /** The photos of the open folder on a map; without it (off in Settings) there is no menu item. */
+  onPhotoMap?(): void;
   /** Whether Delete asks before moving files to the Recycle Bin (null: not known yet). */
   askBeforeDelete?: boolean | null;
   onToggleAskBeforeDelete?(): void;
@@ -256,6 +258,7 @@ export default function TopBar(p: TopBarProps) {
             onClose={() => setMoreOpen(false)}
             items={[
               { label: "Find duplicates…", onSelect: p.onFindDuplicates, disabled: locked || !!p.searchLabel },
+              ...(p.onPhotoMap ? [{ label: "Photos on map…", onSelect: p.onPhotoMap, disabled: locked || !!p.searchLabel }] : []),
               ...(p.onFileHistory ? [{ label: "File history…", onSelect: p.onFileHistory, disabled: locked }] : []),
               { label: "Set Lumen as default app…", onSelect: p.onSetDefault, divider: true },
               { label: p.showHidden ? "Hide hidden files" : "Show hidden files", hint: "Ctrl+H", onSelect: p.onToggleHidden, divider: true },

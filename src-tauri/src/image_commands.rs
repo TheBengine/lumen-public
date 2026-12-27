@@ -170,6 +170,18 @@ pub async fn copy_image(app: AppHandle, path: String, page: Option<u32>, frame: 
     blocking(&app, move |_, st| copy_image_impl(&st.allow, &path, page.unwrap_or(0), frame, region, quarter)).await
 }
 
+pub(crate) fn image_text_impl(allow: &AllowList, path: &str, page: u32, frame: Option<u32>, quarter: u8) -> Result<crate::ocr::PictureText, MediaError> {
+    check_allowed(allow, path)?;
+    crate::ocr::read_text(&visible_part(path, page, frame, None, quarter)?)
+}
+
+/// W on a photo: the words in the picture as shown and where they are, read by Windows on this
+/// computer. Nothing is stored.
+#[tauri::command]
+pub async fn image_text(app: AppHandle, path: String, page: Option<u32>, frame: Option<u32>, quarter: u8) -> Result<crate::ocr::PictureText, MediaError> {
+    blocking(&app, move |_, st| image_text_impl(&st.allow, &path, page.unwrap_or(0), frame, quarter)).await
+}
+
 /// Keeps the display on while a slideshow runs (`on`), or lets it sleep again. The request
 /// belongs to the thread that makes it, so one long-lived thread holds it.
 #[tauri::command]

@@ -27,7 +27,7 @@ const livePlayers = new Set<string>();
 const playerActs: string[] = [];
 /** Every player mount, in order: what started loading at some point. */
 const mountedPlayers: string[] = [];
-vi.mock("./MediaPlayer", () => ({
+vi.mock("./VideoPlayer", () => ({
   default: function FakePlayer({ entry, handle }: { entry: Entry; handle: Ref<unknown> }) {
     useImperativeHandle(handle, () => ({
       toggle() {},

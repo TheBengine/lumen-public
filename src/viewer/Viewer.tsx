@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import type { Ref } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { errorText, NOT_EDITABLE_MESSAGE } from "../app/messages";
 import type { FileAction } from "../app/fileKeys";
@@ -7,7 +8,7 @@ import { copyImageRegion, getViewerPrefs, keepDisplayAwake, saveImageRegion, sav
 import { isEditableImage } from "../lib/editable";
 import type { Entry } from "../lib/types";
 import { metaStore } from "../library/metaStore";
-import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, FilmIcon, FullscreenIcon, InfoIcon, RepeatIcon, RepeatOneIcon, ShuffleIcon } from "../topbar/icons";
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, FilmIcon, FullscreenIcon, InfoIcon, MiniIcon, RepeatIcon, RepeatOneIcon, ShuffleIcon } from "../topbar/icons";
 import AudioInfoPanel from "../audio/AudioInfoPanel";
 import { repeatLabel } from "../audio/audioModel";
 import { useSoundQueue } from "../audio/useSoundQueue";
@@ -25,11 +26,13 @@ import { keepFocus, keepFocusOffButtons } from "./keepFocus";
 import { advancesAfterRating, isPlayerAction, shownIndex, viewerChildKeys, viewerKeyRoute } from "./keys";
 import { nextPhotoIndex, nextShuffled, shuffleState, type ShuffleState } from "./slideshow";
 import type { FitMode } from "./zoom";
-import MediaPlayer from "./MediaPlayer";
 import type { PlayerHandle } from "./MediaPlayer";
+import { useFilmEngine } from "./film/engine";
+import VideoPlayer from "./VideoPlayer";
 import { usePrefetch } from "./usePrefetch";
 import { usePhotoSize } from "./usePhotoSize";
 import MediaInfoPanel from "./player/MediaInfoPanel";
+import { dragsWindow, miniPlayer, pictureRatio } from "./player/mini";
 import { mediaBadges } from "./player/labels";
 import { useMediaProbe } from "./player/useMediaProbe";
 import {
@@ -54,7 +57,13 @@ function storedFit(): FitMode {
   }
 }
 
+export interface ViewerHandle {
+  /** Starts selecting the text in the shown photo (the menu's "Select text"). */
+  selectText(): void;
+}
+
 interface Props {
+  handle?: Ref<ViewerHandle>;
   files: Entry[];
   /**
    * The folder (or search view) `files` lists. When it is not the folder of the shown file and no
@@ -86,7 +95,7 @@ interface Props {
  * Fullscreen viewer. The current file is anchored by path, so list changes never switch files under
  * the user; a new `openId` moves it to `index`.
  */
-export default function Viewer({ files, folder, index, openId, onIndex, onClose, onEdit, onEditMedia, onFileAction, onContextMenu, onMessage }: Props) {
+export default function Viewer({ handle, files, folder, index, openId, onIndex, onClose, onEdit, onEditMedia, onFileAction, onContextMenu, onMessage }: Props) {
   const anchor = useRef(files[index]?.path ?? "");
   const lastIndex = useRef(index);
   const seenOpenId = useRef(openId);
@@ -165,7 +174,8 @@ export default function Viewer({ files, folder, index, openId, onIndex, onClose,
   }, [files, folder, opening, resolved, index, openId, onIndex, onClose]);
 
   usePrefetch(opening ? NO_FILES : files, resolved ?? 0);
-  const queue = useSoundQueue(opening ? NO_FILES : files, current);
+  const engine = useFilmEngine();
+  const queue = useSoundQueue(opening ? NO_FILES : files, current, !engine?.on);
   const queueRef = useRef(queue);
   queueRef.current = queue;
 
@@ -382,7 +392,6 @@ export default function Viewer({ files, folder, index, openId, onIndex, onClose,
     },
     [onMessage],
   );
-  const toggleFullscreen = useCallback(() => setFullscreen(!fullscreenRef.current), [setFullscreen]);
   useEffect(
     () => () => {
       if (!fullscreenRef.current) return;
@@ -426,11 +435,54 @@ export default function Viewer({ files, folder, index, openId, onIndex, onClose,
   const movieRef = useRef(false);
   movieRef.current = movie;
   const slideshowRef = useRef(false);
+
+  // The small player (O): the window without its frame, on top in a corner. Rust moves the window
+  // and gives it back as it was; a photo or a sound, or leaving the viewer, ends it.
+  const [mini, setMiniState] = useState(false);
+  const miniRef = useRef(false);
+  const setMini = useCallback(
+    (value: boolean) => {
+      if (miniRef.current === value) return;
+      const ratio = pictureRatio(document);
+      miniRef.current = value;
+      setMiniState(value);
+      if (value) {
+        // Rust leaves fullscreen as part of the same change.
+        fullscreenRef.current = false;
+        setFullscreenState(false);
+        setMovie(false);
+      }
+      miniPlayer(value, ratio, onTopRef.current).catch((e: unknown) => {
+        console.error("mini_player failed", e);
+        miniRef.current = false;
+        setMiniState(false);
+        onMessage(errorText(e, value ? "open the small player" : "leave the small player"), true);
+      });
+    },
+    [onMessage],
+  );
+  useEffect(
+    () => () => {
+      if (miniRef.current) miniPlayer(false, 1, false).catch((e: unknown) => console.error("leave the small player failed", e));
+    },
+    [],
+  );
+  const kind = opening ? "video" : current?.kind;
+  useEffect(() => {
+    if (kind !== "video") setMini(false);
+  }, [kind, setMini]);
+  const pressed = useRef<{ x: number; y: number } | null>(null);
+
+  const toggleFullscreen = useCallback(() => {
+    if (miniRef.current) setMini(false);
+    else setFullscreen(!fullscreenRef.current);
+  }, [setFullscreen, setMini]);
   const toggleMovie = useCallback(() => {
+    if (miniRef.current) return setMini(false);
     const on = !movieRef.current;
     setMovie(on);
     setFullscreen(on);
-  }, [setFullscreen]);
+  }, [setFullscreen, setMini]);
 
   // Info panel (I): photos, videos and sound; stays open from file to file until closed; remembered.
   const [infoOpen, setInfoOpen] = useState(() => {
@@ -589,6 +641,22 @@ export default function Viewer({ files, folder, index, openId, onIndex, onClose,
     },
     [],
   );
+
+  // Text in the picture (W): selectable until Esc, Done or another photo; nothing is remembered.
+  const [textOn, setTextOn] = useState(false);
+  const endText = useCallback(() => setTextOn(false), []);
+  const textPage = pages[shownPath ?? ""] ?? 0;
+  useEffect(() => setTextOn(false), [shownPath, textPage]);
+  const toggleText = useCallback(() => {
+    const file = currentRef.current;
+    if (!file || file.kind !== "image" || compareRef.current !== null) return;
+    setSlideshow(false);
+    const counted = pageCountRef.current;
+    // An animation is read at the frame it stops on.
+    if (counted?.path === file.path && counted.animated && pausedAnimRef.current === null) stepAnimation(file, 0);
+    setTextOn((on) => !on);
+  }, [stepAnimation]);
+  useImperativeHandle(handle, () => ({ selectText: toggleText }), [toggleText]);
 
   // Fit: fill the window (small images enlarged) or never enlarge; remembered on this computer.
   const [fitMode, setFitMode] = useState<FitMode>(storedFit);
@@ -777,6 +845,12 @@ export default function Viewer({ files, folder, index, openId, onIndex, onClose,
         if (!e.repeat && currentRef.current) toggleInfo();
         return;
       }
+      if (action === "text") {
+        if (file?.kind !== "image") return;
+        e.preventDefault();
+        if (!e.repeat) toggleText();
+        return;
+      }
       if (action === "slideshow") {
         e.preventDefault();
         if (!e.repeat) toggleSlideshow();
@@ -785,6 +859,12 @@ export default function Viewer({ files, folder, index, openId, onIndex, onClose,
       if (action === "movie") {
         e.preventDefault();
         if (!e.repeat) toggleMovie();
+        return;
+      }
+      if (action === "mini") {
+        if (currentRef.current?.kind !== "video") return;
+        e.preventDefault();
+        if (!e.repeat) setMini(!miniRef.current);
         return;
       }
       if (action === "fullscreen") {
@@ -830,6 +910,7 @@ export default function Viewer({ files, folder, index, openId, onIndex, onClose,
       else if (player.current?.escape()) return;
       else if (compareRef.current !== null) setCompare(null);
       else if (slideshowRef.current) setSlideshow(false);
+      else if (miniRef.current) setMini(false);
       else if (movieRef.current) {
         setMovie(false);
         setFullscreen(false);
@@ -838,9 +919,10 @@ export default function Viewer({ files, folder, index, openId, onIndex, onClose,
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goTo, onClose, onEdit, onEditMedia, onFileAction, onMessage, screenshot, setFullscreen, toggleFullscreen, toggleMovie, toggleInfo, toggleSlideshow, toggleCompare, swapCompare, addCompare, rotateShown, copyImage, turnPage, stepAnimation]);
+  }, [goTo, onClose, onEdit, onEditMedia, onFileAction, onMessage, screenshot, setFullscreen, setMini, toggleFullscreen, toggleMovie, toggleInfo, toggleSlideshow, toggleCompare, swapCompare, addCompare, rotateShown, copyImage, turnPage, stepAnimation, toggleText]);
 
   const isMovie = movie && current?.kind === "video";
+  const isMini = mini && current?.kind === "video";
   const probe = useMediaProbe(isMovie && current ? current : null);
   const badges = isMovie && probe.state === "ready" ? mediaBadges(probe.probe) : [];
   const dims = usePhotoSize(current?.kind === "image" ? current.path : null, current?.modifiedMs ?? 0);
@@ -856,7 +938,7 @@ export default function Viewer({ files, folder, index, openId, onIndex, onClose,
   useEffect(() => recheckHold(), [recheckHold, current?.path, infoOpen, isMovie, compare, slideshow]);
 
   // The stage stays (fullscreen, movie mode and the window keep their state) with nothing on it.
-  if (opening) return <main className={`viewer${movie ? " movie" : ""}`} data-slot="viewer" aria-busy="true" />;
+  if (opening) return <main className={`viewer${movie ? " movie" : ""}${mini ? " mini" : ""}`} data-slot="viewer" aria-busy="true" />;
   if (!current || resolved === null) return null;
   const compareEntries = compare ? compare.paths.map((p) => files.find((f) => f.path === p)).filter((f): f is Entry => !!f) : [];
   const comparing = current.kind === "image" && compare !== null && compareEntries.length >= 2;
@@ -881,9 +963,18 @@ export default function Viewer({ files, folder, index, openId, onIndex, onClose,
 
   return (
     <main
-      className={`viewer${idle ? " idle" : ""}${infoOpen ? " with-info" : ""}${isMovie ? " movie" : ""}${slideshow ? " slideshow" : ""}`}
+      className={`viewer${idle ? " idle" : ""}${infoOpen && !isMini ? " with-info" : ""}${isMovie ? " movie" : ""}${isMini ? " mini" : ""}${slideshow ? " slideshow" : ""}`}
       data-slot="viewer"
-      onMouseMove={onMouseMove}
+      onMouseMove={(e) => {
+        onMouseMove(e);
+        const from = pressed.current;
+        if (!from || !(e.buttons & 1) || Math.hypot(e.clientX - from.x, e.clientY - from.y) < 4) return;
+        // Windows moves the window from here on; the button's release never reaches the page.
+        pressed.current = null;
+        getCurrentWindow()
+          .startDragging()
+          .catch((err: unknown) => console.error("moving the small player failed", err));
+      }}
       onMouseLeave={onMouseLeave}
       onFocus={(e) => {
         onSelect(e.target, "focus");
@@ -893,7 +984,10 @@ export default function Viewer({ files, folder, index, openId, onIndex, onClose,
         onSelect(e.target, "blur");
         onFocusChange(e.relatedTarget);
       }}
-      onMouseDown={(e) => onSelect(e.target, "press")}
+      onMouseDown={(e) => {
+        onSelect(e.target, "press");
+        pressed.current = isMini && e.button === 0 && dragsWindow(e.target as Element) ? { x: e.clientX, y: e.clientY } : null;
+      }}
       onChange={(e) => onSelect(e.target, "change")}
       onKeyDown={(e) => {
         if (e.key === "Escape") onSelect(e.target, "escape");
@@ -929,24 +1023,29 @@ export default function Viewer({ files, folder, index, openId, onIndex, onClose,
               defer={rapid.current}
               quarter={quarters[f.path] ?? 0}
               fitMode={fitMode}
+              onTextEnd={textOn ? endText : undefined}
+              onMessage={onMessage}
             />
           ) : (
             <ImageView key={viewKey(f.path, page)} entry={f} page={page} onBackgroundClick={onClose} below quarter={quarters[f.path] ?? 0} fitMode={fitMode} />
           ),
         )
       ) : (
-        <MediaPlayer
+        <VideoPlayer
           key={keys.picture}
           entry={current}
           handle={player}
           onBackgroundClick={onClose}
           onToggleFullscreen={toggleFullscreen}
           onEnded={playNextSound}
+          next={queue.next}
+          order={queue.order}
           onPlaying={(on) => {
             const path = current.path;
             setPlayingPath((p) => (on ? path : p === path ? null : p));
           }}
-          movie={isMovie}
+          movie={isMovie || isMini}
+          fullscreen={fullscreen}
           onPrev={() => go(-1)}
           onNext={() => go(1)}
           alwaysOnTop={onTop}
@@ -955,6 +1054,7 @@ export default function Viewer({ files, folder, index, openId, onIndex, onClose,
         />
       )}
       {infoOpen &&
+        !isMini &&
         (current.kind === "image" ? (
           <InfoPanel entry={current} onClose={toggleInfo} onMessage={onMessage} />
         ) : current.kind === "audio" ? (
@@ -1143,6 +1243,19 @@ export default function Viewer({ files, folder, index, openId, onIndex, onClose,
               onClick={toggleMovie}
             >
               <FilmIcon />
+            </button>
+          )}
+          {current.kind === "video" && (
+            <button
+              type="button"
+              className="btn icon"
+              aria-label="Small player"
+              aria-pressed={mini}
+              title={mini ? "Back to the window (O or Esc)" : "Small player on top (O)"}
+              onMouseDown={keepFocus}
+              onClick={() => setMini(!miniRef.current)}
+            >
+              <MiniIcon />
             </button>
           )}
           <button

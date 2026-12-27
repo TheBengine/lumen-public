@@ -58,14 +58,22 @@ export interface SoundQueue {
   toggleShuffle(): boolean;
   /** What plays after `path` ends: itself (Repeat one, or Repeat folder with one sound), another sound, or nothing. */
   after(path: string): string | null;
+  /** The sound after the one shown, when it can be played without a pause (not when it is only online). */
+  next: string | null;
+  /** The play order around the sound shown, for the loudness of its album; [] when shuffled, null until it is known. */
+  order: string[] | null;
 }
+
+/** How far around the sound shown its album is looked for. */
+const ORDER_AROUND = 60;
 
 /**
  * The folder as a playlist: album by album by disc and track tags (Rust), or shuffled starting with
  * the sound playing; Repeat off / folder / one (remembered per computer). While a sound plays, the
- * next one is prepared when the webview can't play it, so it starts without a wait.
+ * next one is prepared when the webview plays it (`copies`) and can't as it is, so it starts without
+ * a wait.
  */
-export function useSoundQueue(files: Entry[], current: Entry | undefined): SoundQueue {
+export function useSoundQueue(files: Entry[], current: Entry | undefined, copies = true): SoundQueue {
   const [settings, setSettings] = useState<Stored>(load);
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 2 ** 32));
   const isSound = current?.kind === "audio";
@@ -123,7 +131,7 @@ export function useSoundQueue(files: Entry[], current: Entry | undefined): Sound
     () => (nextPath && nextPath !== current?.path ? files.find((f) => f.path === nextPath) : undefined),
     [files, nextPath, current?.path],
   );
-  const prefetch = nextEntry && !nextEntry.online && !isAudioPlayable(nextEntry.ext) ? nextEntry.path : null;
+  const prefetch = copies && nextEntry && !nextEntry.online && !isAudioPlayable(nextEntry.ext) ? nextEntry.path : null;
   useEffect(() => {
     if (!prefetch) return;
     let started = false;
@@ -148,5 +156,16 @@ export function useSoundQueue(files: Entry[], current: Entry | undefined): Sound
     };
   }, [prefetch]);
 
-  return { repeat: settings.repeat, shuffle: settings.shuffle, cycleRepeat, toggleShuffle, after };
+  const known = order !== null && order.of === sounds && order.mode === mode;
+  const around = useMemo(() => {
+    if (!isSound || !current || !known) return null;
+    if (settings.shuffle) return [];
+    const at = playOrder.indexOf(current.path);
+    return playOrder.slice(Math.max(0, at - ORDER_AROUND), at + ORDER_AROUND + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSound, known, playOrder, settings.shuffle, current?.path]);
+  // A sound that is only online is not fetched before its turn.
+  const next = nextPath === current?.path || (nextEntry && !nextEntry.online) ? nextPath : null;
+
+  return { next, order: around, repeat: settings.repeat, shuffle: settings.shuffle, cycleRepeat, toggleShuffle, after };
 }

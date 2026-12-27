@@ -1,0 +1,14 @@
+Lumen plays films with libmpv (libmpv-2.dll), which contains FFmpeg and other libraries.
+
+They are free software under the GNU Lesser General Public License: mpv version 2.1 or later
+(https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html), the FFmpeg inside this build version 3
+(https://www.gnu.org/licenses/lgpl-3.0.html).
+
+This is an unmodified LGPL build, version 20261226-git-b7b815eabe:
+  this file and its source     https://github.com/TheBengine/lumen-public/releases/tag/film-engine-1
+  built by                     https://github.com/zhongfly/mpv-winbuild
+  mpv source                   https://github.com/mpv-player/mpv
+  FFmpeg source                https://ffmpeg.org/download.html
+
+Lumen loads the library as a separate file, so you may replace libmpv-2.dll with your own build
+that has the same interface (client API 2). Without the file, Lumen plays films in its webview.

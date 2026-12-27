@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::audio::decode::AudioInfo;
 use crate::audio::levels::{Levels, RangeLevels};
+use crate::audio::loudness::{album_run, gain, tagged_gain, Loudness};
 use crate::audio::queue::{QueueMode, TrackNumber};
 use crate::audio::{analyze, export_with, Analysis, AudioEdit, AudioFormat, AudioOutput, ExportOptions};
 use crate::commands::{blocking, lock};
@@ -389,20 +390,25 @@ pub async fn audio_info(app: AppHandle, path: String) -> Result<AudioInfo, Media
     .await
 }
 
+/// The analysis of the sound on screen, telling the page how far it is.
+fn analyze_shown(app: &AppHandle, path: &str) -> Result<Analysis, MediaError> {
+    let dir = waveform_dir(app);
+    let progress = |f: f32, peaks: Option<Vec<[f32; 2]>>| {
+        let event = AnalysisProgress { path: path.to_string(), percent: (f.clamp(0.0, 1.0) * 100.0) as u8, peaks };
+        if let Err(e) = app.emit(EVENT_AUDIO_ANALYSIS_PROGRESS, event) {
+            eprintln!("lumen: could not emit {EVENT_AUDIO_ANALYSIS_PROGRESS}: {e}");
+        }
+    };
+    analyze_impl(Path::new(path), dir.as_deref(), &progress)
+}
+
 /// Decodes the whole file once: waveform, loudness, peaks. Remembered per file version (memory
 /// and disk); emits `audio-analysis-progress` with the waveform so far.
 #[tauri::command]
 pub async fn analyze_audio(app: AppHandle, path: String) -> Result<Analysis, MediaError> {
     blocking(&app, move |app, st| {
         check_allowed(&st.allow, &path)?;
-        let dir = waveform_dir(app);
-        let progress = |f: f32, peaks: Option<Vec<[f32; 2]>>| {
-            let event = AnalysisProgress { path: path.clone(), percent: (f.clamp(0.0, 1.0) * 100.0) as u8, peaks };
-            if let Err(e) = app.emit(EVENT_AUDIO_ANALYSIS_PROGRESS, event) {
-                eprintln!("lumen: could not emit {EVENT_AUDIO_ANALYSIS_PROGRESS}: {e}");
-            }
-        };
-        analyze_impl(Path::new(&path), dir.as_deref(), &progress)
+        analyze_shown(app, &path)
     })
     .await
 }
@@ -527,6 +533,123 @@ fn track_numbers(paths: &[String]) -> Vec<Option<TrackNumber>> {
             })
             .collect()
     })
+}
+
+/// Which sound a gain is asked for: the one playing, or the one after it. A newer question of the
+/// same kind ends the measuring for the older one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GainFor {
+    Now,
+    Next,
+}
+
+/// The measuring under way for each `GainFor`.
+static MEASURING: Mutex<[Option<Arc<AtomicBool>>; 2]> = Mutex::new([None, None]);
+/// Held while an album is measured, so the same songs are not read twice at once.
+static MEASURE_TURN: Mutex<()> = Mutex::new(());
+
+fn loudness_of(a: &Analysis) -> Loudness {
+    Loudness { lufs: a.loudness, peak_db: a.true_peak_db.or(a.peak_db), seconds: a.duration }
+}
+
+/// How loud `path` is, measured (and remembered) when it isn't known. Unlike [`analyze_with`] it
+/// leaves the analysis of the sound on screen alone.
+fn measure(path: &Path, dir: Option<&Path>, cancel: &AtomicBool) -> Result<Loudness, MediaError> {
+    let k = key(path)?;
+    if let Some(a) = recall(&k, dir, path) {
+        return Ok(loudness_of(&a));
+    }
+    match analyze(path, cancel, &|_, _| {}) {
+        Ok(a) => {
+            remember(&k, &a);
+            if let Some(dir) = dir {
+                save_disk(dir, &k, &a.levels);
+            }
+            Ok(loudness_of(&a))
+        }
+        Err(TranscodeError::Cancelled) => Err(cancelled()),
+        Err(TranscodeError::Failed(e)) => Err(e),
+    }
+}
+
+/// Measures `paths` a few at a time (one at a time from a hard disk or the network). A sound that can't be read, or
+/// that is only online, is left out.
+fn measure_all(paths: &[String], dir: Option<&Path>, cancel: &AtomicBool) -> Vec<Loudness> {
+    let hard_disk = paths.first().and_then(|p| Path::new(p).parent()).is_some_and(|d| matches!(crate::disk::kind_of(d), crate::disk::DiskKind::Spinning(_) | crate::disk::DiskKind::Network));
+    let threads = if hard_disk { 1 } else { std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 6) };
+    let at = std::sync::atomic::AtomicUsize::new(0);
+    let found = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..threads.min(paths.len()) {
+            s.spawn(|| {
+                while let Some(p) = paths.get(at.fetch_add(1, Ordering::Relaxed)) {
+                    if cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let path = Path::new(p);
+                    if crate::cloud::path_online_only(path) {
+                        continue;
+                    }
+                    match measure(path, dir, cancel) {
+                        Ok(l) => lock(&found).push(l),
+                        Err(_) if cancel.load(Ordering::Relaxed) => return,
+                        Err(e) => eprintln!("lumen: the loudness of {p} could not be measured: {e}"),
+                    }
+                }
+            });
+        }
+    });
+    found.into_inner().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The gain (dB) that plays `path` as loud as other sounds: from its ReplayGain values, else
+/// measured. `order` is the play order around it when albums play in order (empty when shuffled):
+/// the songs of one album then share one gain. Null when a newer question took over.
+#[tauri::command]
+pub async fn sound_gain(app: AppHandle, path: String, order: Vec<String>, what: GainFor) -> Result<Option<f64>, MediaError> {
+    blocking(&app, move |app, st| {
+        check_allowed(&st.allow, &path)?;
+        for p in &order {
+            check_allowed(&st.allow, p)?;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Some(older) = lock(&MEASURING)[what as usize].replace(cancel.clone()) {
+            older.store(true, Ordering::Relaxed);
+        }
+        let album = match order.iter().position(|p| *p == path) {
+            Some(at) => order[album_run(&track_numbers(&order), at)].to_vec(),
+            None => vec![path.clone()],
+        };
+        let p = Path::new(&path);
+        match crate::audio::tags::read_tags(p) {
+            Ok(Some(t)) => {
+                if let Some(g) = tagged_gain(&t.replay_gain, album.len() > 1) {
+                    return Ok(Some(g));
+                }
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("lumen: no tags read from {path}: {e}"),
+        }
+        let dir = waveform_dir(app);
+        // The sound on screen is being read for its waveform: that reading is shared.
+        let shown = (what == GainFor::Now).then(|| analyze_shown(app, &path).map(|a| loudness_of(&a)));
+        if album.len() == 1 {
+            let one = match shown {
+                Some(r) => r,
+                None => measure(p, dir.as_deref(), &cancel),
+            };
+            return match one {
+                Ok(l) => Ok(gain(&[l]).or(Some(0.0))),
+                Err(_) if cancel.load(Ordering::Relaxed) => Ok(None),
+                Err(e) => Err(e),
+            };
+        }
+        let _turn = lock(&MEASURE_TURN);
+        let all = measure_all(&album, dir.as_deref(), &cancel);
+        Ok(if cancel.load(Ordering::Relaxed) { None } else { gain(&all).or(Some(0.0)) })
+    })
+    .await
 }
 
 /// The order a folder's sounds play in: album by album by disc/track tags when every file has a

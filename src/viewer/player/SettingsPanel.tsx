@@ -1,5 +1,7 @@
+import type { ReactNode } from "react";
 import Slider, { signed } from "../../editor/Slider";
 import { CloseIcon } from "../../topbar/icons";
+import EqualizerSettings from "./EqualizerSettings";
 import { delayLabel, SUB_SIZES, type SubSize } from "./cues";
 import { ASPECTS, ZOOM_MAX, ZOOM_MIN, type Adjust, type AspectMode } from "./picture";
 import { BOOST_MAX, DELAY_MAX_MS, DELAY_MIN_MS, type SoundSettings } from "./sound";
@@ -12,8 +14,9 @@ interface Props {
   onSound(change: Partial<SoundSettings>): void;
   /** A separate sound file plays (its delay may be negative). */
   sidecar: boolean;
-  subtitles: { on: boolean; size: SubSize; setSize(s: SubSize): void; delayMs: number; changeDelay(stepMs: number | null): void };
-  picture: {
+  /** Videos only. */
+  subtitles?: { on: boolean; size: SubSize; setSize(s: SubSize): void; delayMs: number; changeDelay(stepMs: number | null): void };
+  picture?: {
     mode: AspectMode;
     setMode(m: AspectMode): void;
     zoom: number;
@@ -22,14 +25,23 @@ interface Props {
     setAdjust(a: Adjust): void;
     reset(): void;
   };
+  /** Of subtitles made from the speech (the film engine has its own place for it). */
+  speech?: ReactNode;
   alwaysOnTop: boolean;
   onAlwaysOnTop(on: boolean): void;
+  /** The film engine: sound may come early or late, night mode keeps every channel. */
+  film?: { sound: ReactNode; subtitles?: ReactNode; picture?: ReactNode; after?: ReactNode };
+  /** Sound files: played equally loud. */
+  even?: { on: boolean; set(on: boolean): void };
+  /** Sending the film to a television. */
+  tv?: ReactNode;
+  /** Saves the video's frames as one picture; says so itself. */
+  onContactSheet?(): void;
   onClose(): void;
 }
 
 /** Player settings (P): sound, subtitles, picture and the window. */
-export default function SettingsPanel({ isVideo, sound, onSound, sidecar, subtitles, picture, alwaysOnTop, onAlwaysOnTop, onClose }: Props) {
-  const adj = picture.adjust;
+export default function SettingsPanel({ isVideo, sound, onSound, sidecar, subtitles, speech, picture, alwaysOnTop, onAlwaysOnTop, film, even, tv, onContactSheet, onClose }: Props) {
   return (
     <section className="player-settings" aria-label="Player settings">
       <div className="info-head">
@@ -56,12 +68,22 @@ export default function SettingsPanel({ isVideo, sound, onSound, sidecar, subtit
           <input type="checkbox" checked={sound.night} onChange={(e) => onSound({ night: e.target.checked })} />
           Night mode
         </label>
-        <p className="settings-hint">Evens out loud and quiet parts. Mixes the sound to stereo: the compressor handles two channels.</p>
+        <p className="settings-hint">Evens out loud and quiet parts.{film ? "" : " Mixes the sound to stereo: the compressor handles two channels."}</p>
         <label className="settings-check">
           <input type="checkbox" checked={sound.voice} onChange={(e) => onSound({ voice: e.target.checked })} />
           Voice boost
         </label>
         <p className="settings-hint">Lifts dialogue (+6 dB around 2.5 kHz); all channels are kept.</p>
+        <EqualizerSettings eq={sound.eq} onChange={(eq) => onSound({ eq })} />
+        {even && (
+          <>
+            <label className="settings-check">
+              <input type="checkbox" checked={even.on} onChange={(e) => even.set(e.target.checked)} />
+              Even loudness
+            </label>
+            <p className="settings-hint">Plays every song equally loud. An album played in order keeps its own quiet and loud songs.</p>
+          </>
+        )}
         {isVideo && (
           <>
             <Slider
@@ -78,9 +100,10 @@ export default function SettingsPanel({ isVideo, sound, onSound, sidecar, subtit
             {!sidecar && <p className="settings-hint">This sound can only be delayed. Sound earlier than the picture needs a track Lumen prepares with FFmpeg.</p>}
           </>
         )}
+        {film?.sound}
       </div>
 
-      {isVideo && (
+      {isVideo && subtitles && (
         <div className="settings-section">
           <h3>Subtitles</h3>
           <div className="settings-chips" role="group" aria-label="Subtitle size">
@@ -107,10 +130,11 @@ export default function SettingsPanel({ isVideo, sound, onSound, sidecar, subtit
           <p className="settings-hint">
             {subtitles.on ? "Ctrl+F1 / Ctrl+F2 while playing." : "Ctrl+F1 / Ctrl+F2 while playing. No subtitles shown: the delay applies to the track you turn on."}
           </p>
+          {film?.subtitles ?? speech}
         </div>
       )}
 
-      {isVideo && (
+      {isVideo && picture && (
         <div className="settings-section">
           <h3>Picture</h3>
           <label className="settings-field">
@@ -141,15 +165,23 @@ export default function SettingsPanel({ isVideo, sound, onSound, sidecar, subtit
             onCommit={noop}
             resetTo={100}
           />
-          <Slider label="Brightness" value={adj.brightness} min={-100} max={100} step={1} format={signed} onLive={(v) => picture.setAdjust({ ...adj, brightness: v })} onCommit={noop} resetTo={0} />
-          <Slider label="Contrast" value={adj.contrast} min={-100} max={100} step={1} format={signed} onLive={(v) => picture.setAdjust({ ...adj, contrast: v })} onCommit={noop} resetTo={0} />
-          <Slider label="Saturation" value={adj.saturation} min={-100} max={100} step={1} format={signed} onLive={(v) => picture.setAdjust({ ...adj, saturation: v })} onCommit={noop} resetTo={0} />
+          <Slider label="Brightness" value={picture.adjust.brightness} min={-100} max={100} step={1} format={signed} onLive={(v) => picture.setAdjust({ ...picture.adjust, brightness: v })} onCommit={noop} resetTo={0} />
+          <Slider label="Contrast" value={picture.adjust.contrast} min={-100} max={100} step={1} format={signed} onLive={(v) => picture.setAdjust({ ...picture.adjust, contrast: v })} onCommit={noop} resetTo={0} />
+          <Slider label="Saturation" value={picture.adjust.saturation} min={-100} max={100} step={1} format={signed} onLive={(v) => picture.setAdjust({ ...picture.adjust, saturation: v })} onCommit={noop} resetTo={0} />
+          {film?.picture}
+          {onContactSheet && (
+            <button type="button" className="btn settings-reset" title="16 frames with their times, as one picture in the Screenshots folder" onClick={onContactSheet}>
+              Save a contact sheet
+            </button>
+          )}
           <p className="settings-hint">Drag the picture to move it when it is larger than the window.</p>
           <button type="button" className="btn settings-reset" onClick={picture.reset}>
             Reset picture
           </button>
         </div>
       )}
+
+      {tv}
 
       <div className="settings-section">
         <h3>Window</h3>
@@ -158,6 +190,7 @@ export default function SettingsPanel({ isVideo, sound, onSound, sidecar, subtit
           Always on top
         </label>
       </div>
+      {film?.after}
     </section>
   );
 }

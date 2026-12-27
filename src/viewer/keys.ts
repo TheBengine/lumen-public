@@ -21,6 +21,8 @@ export type PlayerAction =
   | "subDelayDown"
   | "subDelayUp"
   | "aspect"
+  | "rotate"
+  | "rotateBack"
   | "settings";
 const PLAYER_ACTIONS = new Set<string>([
   "framePrev",
@@ -43,6 +45,8 @@ const PLAYER_ACTIONS = new Set<string>([
   "subDelayDown",
   "subDelayUp",
   "aspect",
+  "rotate",
+  "rotateBack",
   "settings",
 ]);
 /** Whether a viewer action is one the video/sound player handles. */
@@ -57,6 +61,8 @@ export type ViewerAction =
   | "screenshot"
   | "fullscreen"
   | "movie"
+  /** The small player on top of the other windows. */
+  | "mini"
   | "info"
   | "slideshow"
   | "compare"
@@ -66,9 +72,9 @@ export type ViewerAction =
   | "zoomActual"
   | "last"
   | "back"
-  | "rotate"
-  | "rotateBack"
   | "copyImage"
+  /** Photos: select and copy the text in the picture (W). */
+  | "text"
   /**
    * Page Down / Up: the next / previous chapter when the video has chapters, or page when the image
    * has pages (TIFF), else the next / previous file.
@@ -159,6 +165,9 @@ export function viewerKeyAction(key: string, target: KeyTarget | null, mods: Mod
       case "r":
       case "R":
         return "rotate";
+      case "o":
+      case "O":
+        return "mini";
       case "l":
       case "L":
         return "link";
@@ -177,6 +186,9 @@ export function viewerKeyAction(key: string, target: KeyTarget | null, mods: Mod
       case "p":
       case "P":
         return "settings";
+      case "w":
+      case "W":
+        return "text";
       case "u":
       case "U":
         return "shuffle";

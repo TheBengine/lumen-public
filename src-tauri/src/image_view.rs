@@ -610,12 +610,15 @@ mod tests {
         let busy = slots.acquire().unwrap();
         let mut hs = Vec::new();
         for i in 0..4 {
-            let (slots, order) = (slots.clone(), order.clone());
+            let (waiting, order) = (slots.clone(), order.clone());
             hs.push(std::thread::spawn(move || {
-                let r = slots.acquire().map(|_g| lock(&order).push(i));
+                let r = waiting.acquire().map(|_g| lock(&order).push(i));
                 r.is_ok()
             }));
-            std::thread::sleep(Duration::from_millis(60)); // arrival order 0, 1, 2, 3
+            // Arrival order 0, 1, 2, 3: the next starts once this one has its ticket (`busy` has the first).
+            while lock(&slots.state).next < i + 2 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
         drop(busy);
         let ok: Vec<bool> = hs.into_iter().map(|h| h.join().unwrap()).collect();

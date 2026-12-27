@@ -1,4 +1,6 @@
-// Sound settings of the player: volume steps, boost, night mode, voice boost, delay.
+// Sound settings of the player: volume steps, boost, night mode, voice boost, equalizer, delay.
+import { FLAT, isFlat, type Eq } from "./equalizer";
+import { soundPrefs } from "./soundPrefs";
 
 export interface SoundSettings {
   /** 1..3: gain on top of the volume (300 % at most). */
@@ -7,11 +9,15 @@ export interface SoundSettings {
   night: boolean;
   /** Lifts dialogue (+6 dB around 2.5 kHz). */
   voice: boolean;
+  /** The equalizer's bands, dB. */
+  eq: Eq;
   /** Sound later (+) or earlier (−) than the picture, ms. */
   delayMs: number;
 }
 
-export const DEFAULT_SOUND: SoundSettings = { boost: 1, night: false, voice: false, delayMs: 0 };
+export const DEFAULT_SOUND: SoundSettings = { boost: 1, night: false, voice: false, eq: FLAT, delayMs: 0 };
+/** These carry over to the next file: boost, night mode and voice boost until Lumen closes, the equalizer for good (soundPrefs.ts). */
+export const sessionSound: Omit<SoundSettings, "delayMs"> = { boost: DEFAULT_SOUND.boost, night: DEFAULT_SOUND.night, voice: DEFAULT_SOUND.voice, eq: soundPrefs().eq };
 export const BOOST_MAX = 3;
 export const DELAY_MIN_MS = -500;
 export const DELAY_MAX_MS = 2000;
@@ -32,11 +38,11 @@ export function usableDelay(delayMs: number, sidecar: boolean): number {
 }
 
 /**
- * Whether the Web Audio graph is needed: only for boost, night mode, voice boost or a delay of the
+ * Whether the Web Audio graph is needed: only for boost, night mode, voice boost, the equalizer or a delay of the
  * video's own sound (a separate sound file is delayed by the sync instead).
  */
 export function needsGraph(s: SoundSettings, sidecar: boolean): boolean {
-  return s.boost > 1 || s.night || s.voice || (!sidecar && s.delayMs > 0);
+  return s.boost > 1 || s.night || s.voice || !isFlat(s.eq) || (!sidecar && s.delayMs > 0);
 }
 
 /**
@@ -46,7 +52,7 @@ export function needsGraph(s: SoundSettings, sidecar: boolean): boolean {
  */
 export function graphTopology(s: SoundSettings, sidecar: boolean): string {
   const delay = !sidecar && usableDelay(s.delayMs, false) > 0;
-  return `${sidecar ? "side" : "own"}|${s.voice ? "voice" : ""}|${s.night ? "night" : ""}|${delay ? "delay" : ""}`;
+  return `${sidecar ? "side" : "own"}|${s.voice ? "voice" : ""}|${isFlat(s.eq) ? "" : "eq"}|${s.night ? "night" : ""}|${delay ? "delay" : ""}`;
 }
 
 /** The master gain: the boost, plus make-up gain while night mode compresses. */

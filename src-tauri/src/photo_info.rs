@@ -288,6 +288,38 @@ pub fn photo_info(path: &Path) -> Result<PhotoInfo, MediaError> {
     Ok(info)
 }
 
+/// Where and when a photo was taken.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Location {
+    /// Decimal degrees.
+    pub latitude: f64,
+    pub longitude: f64,
+    /// "2026:07:14 18:22:05" as the camera wrote it.
+    pub taken: Option<String>,
+}
+
+/// Where the photo at `path` was taken; `None` when it does not say, or says something impossible.
+pub fn location(path: &Path) -> Result<Option<Location>, MediaError> {
+    let exif = match exif::Reader::new().read_from_container(&mut BufReader::new(std::fs::File::open(path)?)) {
+        Ok(exif) => exif,
+        // No EXIF, or none that can be read: a photo without a place, like most.
+        Err(exif::Error::Io(e)) if e.kind() != std::io::ErrorKind::UnexpectedEof => return Err(e.into()),
+        Err(_) => return Ok(None),
+    };
+    let (lat, lon, _) = place(
+        coordinate(&exif, Tag::GPSLatitude, Tag::GPSLatitudeRef),
+        coordinate(&exif, Tag::GPSLongitude, Tag::GPSLongitudeRef),
+        None,
+        false,
+    );
+    Ok(match (lat, lon) {
+        (Some(latitude), Some(longitude)) if latitude.abs() <= 90.0 && longitude.abs() <= 180.0 => {
+            Some(Location { latitude, longitude, taken: text(&exif, Tag::DateTimeOriginal).or_else(|| text(&exif, Tag::DateTime)) })
+        }
+        _ => None,
+    })
+}
+
 /// Latitude, longitude and altitude as shown. GPSAltitudeRef 1 means below sea level; a 0, 0 fix
 /// is what some phones write without a satellite lock, so it is no place.
 fn place(lat: Option<f64>, lon: Option<f64>, alt: Option<f64>, below_sea: bool) -> (Option<f64>, Option<f64>, Option<f64>) {
@@ -318,6 +350,33 @@ mod tests {
         assert_eq!(place(Some(0.0), Some(0.0), Some(5.0), false), (None, None, None));
         assert_eq!(place(Some(0.0), Some(10.0), None, false), (Some(0.0), Some(10.0), None));
         assert_eq!(place(None, Some(10.0), Some(1.0), false), (None, None, None));
+    }
+
+    #[test]
+    fn location_reads_the_place_and_refuses_impossible_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let field = |tag, value| exif::Field { tag, ifd_num: In::PRIMARY, value };
+        let dms = |d, m, s| Value::Rational(vec![exif::Rational { num: d, denom: 1 }, exif::Rational { num: m, denom: 1 }, exif::Rational { num: s, denom: 1 }]);
+        let photo = |name: &str, lat: Value, ns: &[u8]| {
+            let p = dir.path().join(name);
+            let fields = [
+                field(Tag::DateTime, Value::Ascii(vec![b"2026:07:14 18:22:05".to_vec()])),
+                field(Tag::GPSLatitude, lat),
+                field(Tag::GPSLatitudeRef, Value::Ascii(vec![ns.to_vec()])),
+                field(Tag::GPSLongitude, dms(12, 34, 0)),
+                field(Tag::GPSLongitudeRef, Value::Ascii(vec![b"E".to_vec()])),
+            ];
+            jpeg_with_exif(&p, &fields);
+            p
+        };
+        let l = location(&photo("a.jpg", dms(55, 30, 36), b"S")).unwrap().unwrap();
+        assert!((l.latitude + 55.51).abs() < 1e-9 && (l.longitude - 12.0 - 34.0 / 60.0).abs() < 1e-9, "{l:?}");
+        assert_eq!(l.taken.as_deref(), Some("2026:07:14 18:22:05"));
+        assert_eq!(location(&photo("b.jpg", dms(95, 0, 0), b"N")).unwrap(), None);
+        let plain = dir.path().join("c.png");
+        image::RgbImage::new(2, 2).save(&plain).unwrap();
+        assert_eq!(location(&plain).unwrap(), None);
+        assert!(location(&dir.path().join("gone.jpg")).is_err());
     }
 
     #[test]

@@ -32,7 +32,7 @@ interface FakeProps {
  * A playing video with the parts the overlay cares about: the controls bar with a select, and a
  * settings panel (P, Esc) with a select, reported through onLayoutChange as the real player does.
  */
-vi.mock("./MediaPlayer", () => ({
+vi.mock("./VideoPlayer", () => ({
   default: function FakePlayer({ entry, handle, onPlaying, onLayoutChange }: FakeProps) {
     const [settings, setSettings] = useState(false);
     useEffect(() => onPlaying?.(true), [onPlaying]);

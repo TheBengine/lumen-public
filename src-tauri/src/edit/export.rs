@@ -1037,8 +1037,18 @@ mod tests {
         run_job(&q, (0..6).map(fake).collect(), "R");
         assert_eq!(peak.load(Ordering::SeqCst), 1);
         // Small items share the budget.
-        let (peak, run) = tracking_run(100);
-        let q = ExportQueue::with_hooks(4, |_| Some(100_000_000), run);
+        // Each waits for a second one beside it, however late a busy computer starts the threads.
+        let peak = Arc::new(AtomicUsize::new(0));
+        let (now, p) = (AtomicUsize::new(0), peak.clone());
+        let q = ExportQueue::with_hooks(4, |_| Some(100_000_000), move |it: &ExportItem, _: &str| {
+            p.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            while p.load(Ordering::SeqCst) < 2 && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            now.fetch_sub(1, Ordering::SeqCst);
+            ok_outcome(it)
+        });
         run_job(&q, (0..8).map(fake).collect(), "R");
         assert!(peak.load(Ordering::SeqCst) >= 2, "peak {}", peak.load(Ordering::SeqCst));
     }

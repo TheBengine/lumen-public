@@ -264,6 +264,11 @@ fn workers() -> usize {
 
 /// The strip of the video at `path` as a JPEG.
 pub fn render(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, NoStrip> {
+    Ok(encode_jpeg(&sheet(path, cancelled)?.0, JPEG_QUALITY, BG))
+}
+
+/// The sheet of `FRAMES` frames, and how long the video is.
+pub(crate) fn sheet(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<(RgbaImage, f64), NoStrip> {
     let Facts { duration, ffmpeg_first } = facts_of(path).map_err(NoStrip::Failed)?;
     if duration < MIN_SECONDS {
         return Err(NoStrip::TooShort);
@@ -275,7 +280,7 @@ pub fn render(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, NoSt
     // HEVC without FFmpeg is Windows' to read: two readers, for the memory each takes on 4K.
     let at_once = if ffmpeg_first && crate::ffmpeg::tools().is_none() { workers().min(2) } else { workers() };
     let sheet = sheet_of(&frame_times(duration), at_once, &|t, stop| source.grab(t, stop), cancelled)?;
-    Ok(encode_jpeg(&sheet, JPEG_QUALITY, BG))
+    Ok((sheet, duration))
 }
 
 /// What the grid is told about a strip.

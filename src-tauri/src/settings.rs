@@ -55,6 +55,8 @@ pub enum CacheKind {
     SoundTracks,
     /// Sheets of frames for scrubbing videos in the grid (hover_strip.rs).
     VideoPreviews,
+    /// Map pictures of the photo map (map_tiles.rs).
+    Map,
 }
 
 impl CacheKind {
@@ -65,6 +67,7 @@ impl CacheKind {
             CacheKind::Sounds => "audio",
             CacheKind::SoundTracks => "sound",
             CacheKind::VideoPreviews => "hover",
+            CacheKind::Map => crate::map_tiles::FOLDER,
         }
     }
     fn exts(self) -> &'static [&'static str] {
@@ -73,6 +76,7 @@ impl CacheKind {
             CacheKind::Videos => &["mp4"],
             CacheKind::Sounds => &["flac"],
             CacheKind::SoundTracks => &crate::sound_cache::EXTS,
+            CacheKind::Map => &[crate::map_tiles::EXT],
         }
     }
 }
@@ -88,6 +92,7 @@ pub struct CacheUsage {
     pub sounds: u64,
     pub sound_tracks: u64,
     pub video_previews: u64,
+    pub map: u64,
 }
 
 /// Finished cache entries of `kind` in `dir` (conversions still being written, `*.part.*`, are
@@ -123,6 +128,7 @@ pub fn cache_usage_impl(data: &Path) -> Result<CacheUsage, MediaError> {
         sounds: size(CacheKind::Sounds)?,
         sound_tracks: size(CacheKind::SoundTracks)?,
         video_previews: size(CacheKind::VideoPreviews)?,
+        map: size(CacheKind::Map)?,
     })
 }
 
@@ -155,6 +161,8 @@ pub struct AboutInfo {
     pub log_path: Option<String>,
     /// "8.1.1-essentials_build-www.gyan.dev", or None when FFmpeg is not found.
     pub ffmpeg: Option<String>,
+    /// The film engine, or None when it is not installed.
+    pub film_engine: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -173,7 +181,7 @@ pub async fn set_startup_mode(app: AppHandle, mode: StartupMode) -> Result<(), M
     blocking(&app, move |_, st| set_startup_mode_impl(&lock(&st.db), mode)).await
 }
 
-fn data_dir(app: &AppHandle) -> Result<PathBuf, MediaError> {
+pub(crate) fn data_dir(app: &AppHandle) -> Result<PathBuf, MediaError> {
     use tauri::Manager;
     app.try_state::<DataDir>()
         .map(|d| d.0.clone())
@@ -198,6 +206,7 @@ pub async fn about_info() -> Result<AboutInfo, MediaError> {
         windows: crate::logfile::os_build(),
         log_path: crate::logfile::log_path().map(|p| p.to_string_lossy().into_owned()),
         ffmpeg: ffmpeg_label(crate::ffmpeg::status()),
+        film_engine: crate::film::ffi::version(),
     })
     .await
     .map_err(|e| MediaError::Io(format!("background task failed: {e}")))
@@ -251,13 +260,13 @@ mod tests {
         fs::write(d.join("sound").join("c-s1v1.2-0.part.webm"), vec![0; 3]).unwrap();
         fs::create_dir_all(d.join("hover")).unwrap();
         fs::write(d.join("hover").join("0123456789abcdefs1.jpg"), vec![0; 40]).unwrap();
-        assert_eq!(cache_usage_impl(d).unwrap(), CacheUsage { thumbs: 150, videos: 1000, sounds: 0, sound_tracks: 12, video_previews: 40 });
+        assert_eq!(cache_usage_impl(d).unwrap(), CacheUsage { thumbs: 150, videos: 1000, sounds: 0, sound_tracks: 12, video_previews: 40, map: 0 });
         assert_eq!(clear_cache_impl(d, CacheKind::Videos).unwrap(), 1000);
         assert!(d.join("video").join("y.part.mp4").exists(), "a running conversion keeps its file");
         assert!(d.join("video").is_dir());
         assert_eq!(clear_cache_impl(d, CacheKind::Thumbs).unwrap(), 150);
         assert!(d.join("thumbs").join("notes.txt").exists());
-        assert_eq!(cache_usage_impl(d).unwrap(), CacheUsage { thumbs: 0, videos: 0, sounds: 0, sound_tracks: 12, video_previews: 40 });
+        assert_eq!(cache_usage_impl(d).unwrap(), CacheUsage { thumbs: 0, videos: 0, sounds: 0, sound_tracks: 12, video_previews: 40, map: 0 });
         assert_eq!(clear_cache_impl(d, CacheKind::VideoPreviews).unwrap(), 40);
         assert_eq!(serde_json::to_value(CacheKind::VideoPreviews).unwrap(), "videoPreviews");
         assert_eq!(clear_cache_impl(d, CacheKind::SoundTracks).unwrap(), 12);
@@ -267,7 +276,7 @@ mod tests {
     #[test]
     fn missing_cache_folders_are_empty() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(cache_usage_impl(dir.path()).unwrap(), CacheUsage { thumbs: 0, videos: 0, sounds: 0, sound_tracks: 0, video_previews: 0 });
+        assert_eq!(cache_usage_impl(dir.path()).unwrap(), CacheUsage { thumbs: 0, videos: 0, sounds: 0, sound_tracks: 0, video_previews: 0, map: 0 });
         assert_eq!(clear_cache_impl(dir.path(), CacheKind::Sounds).unwrap(), 0);
     }
 }

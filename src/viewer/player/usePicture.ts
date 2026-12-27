@@ -1,6 +1,8 @@
 // The picture's mode (aspect, zoom, pan) and colour adjustments. Aspect, zoom and adjustments
 // carry over to the next video for the rest of the session; the pan starts centred.
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { turned } from "../film/place";
+import type { VideoLike } from "./mediaLike";
 import {
   aspectLabel,
   naturalRatio,
@@ -25,7 +27,7 @@ const session: Session = { mode: "fit", zoom: 1, adjust: NO_ADJUST };
 /** A drag that moves at least this far is a pan, not a click. */
 const DRAG_PX = 4;
 
-export function usePicture(stage: HTMLElement | null, video: HTMLVideoElement | null, displayAspect: number | null, osd: (t: string) => void) {
+export function usePicture(stage: HTMLElement | null, video: VideoLike | null, displayAspect: number | null, osd: (t: string) => void, degrees = 0) {
   const [mode, setModeState] = useState<AspectMode>(session.mode);
   const [zoom, setZoomState] = useState(session.zoom);
   const [adjust, setAdjustState] = useState<Adjust>(session.adjust);
@@ -43,7 +45,7 @@ export function usePicture(stage: HTMLElement | null, video: HTMLVideoElement | 
   }, [stage]);
   useEffect(() => {
     if (!video) return;
-    const read = () => setNatural({ w: video.videoWidth, h: video.videoHeight });
+    const read = () => setNatural(turned({ w: video.videoWidth, h: video.videoHeight }, degrees));
     read();
     video.addEventListener("loadedmetadata", read);
     video.addEventListener("resize", read);
@@ -51,7 +53,7 @@ export function usePicture(stage: HTMLElement | null, video: HTMLVideoElement | 
       video.removeEventListener("loadedmetadata", read);
       video.removeEventListener("resize", read);
     };
-  }, [video]);
+  }, [video, degrees]);
 
   const setMode = useCallback(
     (m: AspectMode) => {
@@ -131,6 +133,9 @@ export function usePicture(stage: HTMLElement | null, video: HTMLVideoElement | 
     setAdjust,
     reset,
     style,
+    view,
+    /** Where the picture lies in the stage; null until its size is known. */
+    box,
     /** The picture's size is known (it is placed by `style`, not by CSS). */
     placed: box !== null,
     canPan,

@@ -7,6 +7,8 @@ import { thumbFailureText } from "../app/messages";
 import { visibleRect } from "./capture";
 import { checkerBox, isBackgroundClick, layerStyle, needsFull, screenRect } from "./imageLayers";
 import { useBoxSize, usePicture } from "./Picture";
+import TextLayer from "./TextLayer";
+import type { TextLayerHandle } from "./TextLayer";
 import ViewerError from "./ViewerError";
 import {
   clampPan,
@@ -56,7 +58,12 @@ interface Props {
   frame?: number | null;
   /** That frame could not be made. */
   onFrameError?(): void;
+  /** Given while the picture's text can be selected (W); called when that ends. */
+  onTextEnd?(): void;
+  onMessage?(text: string, error?: boolean): void;
 }
+
+const NO_MESSAGE = () => {};
 
 /** Share of the view one arrow-key pan moves. */
 const PAN_STEP = 0.15;
@@ -78,6 +85,8 @@ export default function ImageView({
   page = 0,
   frame = null,
   onFrameError,
+  onTextEnd,
+  onMessage = NO_MESSAGE,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const view = useBoxSize(box);
@@ -87,6 +96,7 @@ export default function ImageView({
   const drag = useRef<{ px: number; py: number; zx: number; zy: number } | null>(null);
   const moved = useRef(false); // the press turned into a pan: its click must not close the viewer
   const downOnBackground = useRef(false);
+  const textLayer = useRef<TextLayerHandle>(null);
   const [panning, setPanning] = useState(false);
   /** A paused frame is on screen (the playing picture is hidden under it until playback resumes). */
   const [frameShown, setFrameShown] = useState(false);
@@ -253,7 +263,8 @@ export default function ImageView({
       ref={box}
       onWheel={onWheel}
       onClick={() => {
-        if (isBackgroundClick(downOnBackground.current, moved.current)) onBackgroundClick();
+        if (isBackgroundClick(downOnBackground.current, moved.current)) (onTextEnd ?? onBackgroundClick)();
+        else if (!moved.current) textLayer.current?.clear();
         moved.current = false;
         downOnBackground.current = false;
       }}
@@ -265,7 +276,22 @@ export default function ImageView({
     >
       {layers}
       {frameLayer}
-      {nat && pic.shown && (
+      {/* A playing animation is paused first (its frame then arrives here). */}
+      {onTextEnd && nat && header && view.w > 0 && !(header.animated && frame === null) && (
+        <TextLayer
+          path={entry.path}
+          page={page}
+          frame={frame}
+          quarter={quarter}
+          view={view}
+          nat={nat}
+          z={z}
+          handle={textLayer}
+          onEnd={onTextEnd}
+          onMessage={onMessage}
+        />
+      )}
+      {nat && pic.shown && !onTextEnd && (
         <span className="zoom-readout" aria-label={`Zoom ${zoomPercent(z.scale, dpr)}`}>
           {zoomPercent(z.scale, dpr)}
         </span>

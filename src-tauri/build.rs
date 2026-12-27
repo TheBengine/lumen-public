@@ -44,7 +44,9 @@ fn jpegxl_source_dir() -> PathBuf {
     let cargo = std::env::var("CARGO").expect("CARGO is set for build scripts");
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("Cargo.toml");
     let out = Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--locked", "--offline", "--manifest-path"])
+        .args(["metadata", "--format-version", "1", "--locked", "--offline"])
+        // Packages for other systems (native-tls has OpenSSL for Linux) are never downloaded here.
+        .args(["--filter-platform", &std::env::var("TARGET").expect("TARGET is set for build scripts"), "--manifest-path"])
         .arg(&manifest)
         .output()
         .expect("run cargo metadata");

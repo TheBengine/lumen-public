@@ -1,12 +1,13 @@
 // Long videos remember where they were left and start there next time.
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { getPosition, setPosition } from "../../lib/api";
+import type { MediaLike } from "./mediaLike";
 import { onStart, takeStart } from "../../lib/launchStart";
 
 /** Videos at least this long remember where they were left. */
 export const RESUME_MIN_S = 120;
 
-export function useResume(path: string, enabled: boolean, media: RefObject<HTMLMediaElement | null>, seekTo: (t: number) => void) {
+export function useResume(path: string, enabled: boolean, media: RefObject<MediaLike | null>, seekTo: (t: number) => void) {
   const lastPos = useRef({ time: 0, duration: 0 });
   const tried = useRef(false);
   const [resumedAt, setResumedAt] = useState<number | null>(null);
@@ -50,7 +51,7 @@ export function useResume(path: string, enabled: boolean, media: RefObject<HTMLM
     resumedAt,
     dismiss: () => setResumedAt(null),
     /** Call on `loadedmetadata`: jumps to the time it was opened at, else to the stored position, once. */
-    loaded(m: HTMLMediaElement) {
+    loaded(m: MediaLike) {
       if (!enabled || tried.current) return;
       const start = takeStart(path);
       if (start !== null) {
@@ -70,7 +71,7 @@ export function useResume(path: string, enabled: boolean, media: RefObject<HTMLM
       );
     },
     /** Call on `timeupdate`. */
-    track(m: HTMLMediaElement) {
+    track(m: MediaLike) {
       if (m.readyState >= 1) lastPos.current = { time: m.currentTime, duration: m.duration };
     },
   };

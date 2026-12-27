@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AudioAnalysis, AudioEdit, AudioFormat, AudioInfo, AudioNormalizeInfo, AudioOutput, TagPatch } from "./types";
 import type { VideoEdit } from "../editor/videoEdit";
+import type { PictureText } from "../viewer/textSelect";
 import type {
   AutoAdjust,
   CacheStatus,
@@ -53,6 +54,8 @@ export interface GridPrefs {
   names: boolean;
   /** The places sidebar is open. */
   places: boolean;
+  /** "Photos on map" is offered. Turning it off also deletes the kept map pictures. */
+  map: boolean;
 }
 export const getGridPrefs = () => invoke<GridPrefs>("get_grid_prefs");
 export const setGridPrefs = (prefs: GridPrefs) => invoke<null>("set_grid_prefs", { prefs });
@@ -160,6 +163,8 @@ export const setQuickFolders = (folders: (string | null)[]) => invoke<null>("set
 export const getRecentTargets = () => invoke<string[]>("get_recent_targets");
 export const getViewerPrefs = () => invoke<ViewerPrefs>("get_viewer_prefs");
 export const setViewerPrefs = (prefs: ViewerPrefs) => invoke<null>("set_viewer_prefs", { prefs });
+/** Saves 16 frames of a video with their times as one picture in the Screenshots subfolder; its path. */
+export const saveContactSheet = (path: string) => invoke<string>("save_contact_sheet", { path });
 /** Saves a PNG next to `path` in its Screenshots subfolder; resolves to the new file's path. */
 export const saveScreenshot = (path: string, png: Uint8Array, label: string) =>
   invoke<string>("save_screenshot", png, { headers: { "x-path": encodeURIComponent(path), "x-label": label } });
@@ -167,6 +172,8 @@ export const saveScreenshot = (path: string, png: Uint8Array, label: string) =>
 export const audioInfo = (path: string) => invoke<AudioInfo>("audio_info", { path });
 /** Decodes the whole sound once (remembered): waveform, loudness, peak. */
 export const analyzeAudio = (path: string) => invoke<AudioAnalysis>("analyze_audio", { path });
+/** The gain (dB) that plays a sound as loud as others; null when a newer question of the same kind took over. */
+export const soundGain = (path: string, order: string[], what: "now" | "next") => invoke<number | null>("sound_gain", { path, order, what });
 /** Makes a lossless FLAC copy of a sound the webview can't play; resolves when `audioUrl(path)` plays. */
 export const prepareAudio = (path: string) => invoke<null>("prepare_audio", { path });
 export const cancelAudio = (path: string) => invoke<null>("cancel_audio", { path });
@@ -360,6 +367,9 @@ export const saveImageRegion = (path: string, page: number, region: ImageRegion,
 /** Puts the region of the original image (of `frame` for an animation) on the clipboard as a picture (PNG and bitmap). */
 export const copyImageRegion = (path: string, page: number, region: ImageRegion | null, quarter: number, frame: number | null = null) =>
   invoke<null>("copy_image", { path, page, frame, region, quarter });
+/** The words in the picture as shown and where they are, read by Windows on this computer; no lines without text. */
+export const imageText = (path: string, page: number, quarter: number, frame: number | null = null) =>
+  invoke<PictureText>("image_text", { path, page, frame, quarter });
 /** Keeps the display from sleeping (slideshow) until called with false. */
 export const keepDisplayAwake = (on: boolean) => invoke<null>("keep_display_awake", { on });
 /** Sets the image as the desktop background (converted upright in Rust when Windows can't show it). */

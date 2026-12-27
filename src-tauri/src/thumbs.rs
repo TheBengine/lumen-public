@@ -869,6 +869,24 @@ fn render_file(path: &Path, urgency: Urgency) -> Result<image::RgbaImage, MediaE
     render_file_at(path, THUMB_EDGE, urgency).map(|(img, _)| img)
 }
 
+/// The frame a tenth into a video Windows has no thumbnail for (FLV, VOB, MXF, ...). `None` without
+/// FFmpeg or when it can't read a frame either.
+fn ffmpeg_thumbnail(path: &Path, edge: u32) -> Option<image::RgbaImage> {
+    crate::ffmpeg::tools()?;
+    let probe = crate::ffmpeg::probe(path).ok()?;
+    let video = probe.video.as_ref()?;
+    let (w, h) = (video.width.max(1) as u64, video.height.max(1) as u64);
+    let width = (edge as u64 * w / w.max(h)).min(w).max(2) as u32;
+    let jpeg = match crate::ffmpeg::key_frame_jpeg(path, probe.duration.unwrap_or(0.0) / 10.0, width, &|| false) {
+        Ok(jpeg) => jpeg,
+        Err(e) => {
+            eprintln!("lumen: no frame of {} for its thumbnail ({e:?})", path.display());
+            return None;
+        }
+    };
+    image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).ok().map(|img| img.into_rgba8())
+}
+
 /// `render_file` with the long edge at most `edge`; true when Lumen decoded the picture itself
 /// (not Windows' thumbnail).
 fn render_file_at(path: &Path, edge: u32, urgency: Urgency) -> Result<(image::RgbaImage, bool), MediaError> {
@@ -876,7 +894,7 @@ fn render_file_at(path: &Path, edge: u32, urgency: Urgency) -> Result<(image::Rg
         // An HDR video gets a tone-mapped frame: Windows' thumbnail of one is too bright or too dark.
         Some((MediaKind::Video, _)) => match crate::video_info::hdr_thumbnail(path, edge) {
             Some(img) => Ok((img, false)),
-            None => Ok((shell_thumbnail(path, edge)?, false)),
+            None => Ok((shell_thumbnail(path, edge).or_else(|e| ffmpeg_thumbnail(path, edge).ok_or(e))?, false)),
         },
         // Embedded or folder cover first (the shell has none for Opus, many WMAs, cover.jpg).
         Some((MediaKind::Audio, _)) => Ok((crate::audio::cover::cover_image(path, edge).or_else(|_| shell_thumbnail(path, edge))?, false)),

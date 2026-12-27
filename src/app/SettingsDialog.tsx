@@ -18,6 +18,11 @@ import type { Notify } from "./notifications";
 import { bytesText } from "../viewer/photoInfo";
 import { thumbStore } from "../grid/thumbStore";
 import PlacesSettings from "../places/PlacesSettings";
+import AddonControl from "../addons/AddonControl";
+import { SPEECH } from "../viewer/player/speechApi";
+import { FILM_ENGINE } from "../viewer/film/engine";
+import { filmPrefs, storeFilmPrefs } from "../viewer/film/filmPrefs";
+import { getSkipIntro, setSkipIntro } from "../viewer/player/introApi";
 import { getHoverPreview, hoverScrub, setHoverPreview } from "../grid/hoverStrips";
 
 const formatBytes = (n: number) => (n === 0 ? "0 KB" : bytesText(n));
@@ -39,6 +44,7 @@ const CACHES: { kind: CacheKind; label: string; cap: string }[] = [
   { kind: "videos", label: "Converted videos", cap: "up to 8 GB" },
   { kind: "sounds", label: "Sound copies", cap: "up to 4 GB" },
   { kind: "soundTracks", label: "Film sound tracks", cap: "up to 8 GB" },
+  { kind: "map", label: "Map pictures", cap: "up to 100 MB" },
 ];
 
 interface Props {
@@ -46,6 +52,9 @@ interface Props {
   onToggleHidden(): void;
   privateWindow: boolean;
   onTogglePrivate(): void;
+  /** "Photos on map" is offered in the ⋯ menu. */
+  photoMap: boolean;
+  onPhotoMap(on: boolean): void;
   onSetDefault(): void;
   onShowLog(): void;
   notify: Notify;
@@ -76,7 +85,12 @@ export default function SettingsDialog(p: Props) {
         <section id={panelId} className="settings-panel" aria-label={SECTIONS.find((s) => s.id === section)!.label}>
           {section === "general" && <General {...p} />}
           {section === "places" && <PlacesSettings notify={p.notify} />}
-          {section === "viewer" && <Viewer notify={p.notify} />}
+          {section === "viewer" && (
+            <>
+              <Viewer notify={p.notify} />
+              <SkipIntroSetting notify={p.notify} />
+            </>
+          )}
           {section === "editing" && <Editing notify={p.notify} />}
           {section === "privacy" && <Privacy {...p} />}
           {section === "storage" && <Storage notify={p.notify} />}
@@ -226,9 +240,51 @@ function Viewer({ notify }: { notify: Notify }) {
       notify({ text: errorText(e, "change the setting"), kind: "error" });
     });
   };
+  const [engine, setEngine] = useState(() => filmPrefs().engine);
   return (
-    <Row label="Rating in the viewer" hint="Applies the next time the viewer opens.">
-      {next !== null && <Check checked={next} onChange={change} label="Go to the next file after rating" />}
+    <>
+      <Row label="Rating in the viewer" hint="Applies the next time the viewer opens.">
+        {next !== null && <Check checked={next} onChange={change} label="Go to the next file after rating" />}
+      </Row>
+      <Row label="Film engine" hint="mpv: Dolby Vision, 12-bit video, disc subtitles, every file type, and music without pauses between songs. Without it a simpler player is used. Applies to the next file you open.">
+        <AddonControl id={FILM_ENGINE} name="the film engine">
+          <Check checked={engine} onChange={(v) => setEngine(storeFilmPrefs({ engine: v }).engine)} label="Play films and music with the film engine" />
+        </AddonControl>
+      </Row>
+      <Row label="Subtitles from speech" hint="Writes what is said in a film, in the language spoken, on this computer only. Then choose “From the speech” under Subtitles in a film.">
+        <AddonControl id={SPEECH} name="subtitles from speech" />
+      </Row>
+    </>
+  );
+}
+
+/** Finding a series' intro reads the start of its episodes, so it is off unless turned on. */
+function SkipIntroSetting({ notify }: { notify: Notify }) {
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    getSkipIntro().then(
+      (v) => live && setOn(v),
+      (e) => {
+        console.error("get_skip_intro failed", e);
+        notify({ text: errorText(e, "load the settings"), kind: "error" });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [notify]);
+  const change = (v: boolean) => {
+    setOn(v);
+    setSkipIntro(v).catch((e) => {
+      console.error("set_skip_intro failed", e);
+      setOn(!v);
+      notify({ text: errorText(e, "change the setting"), kind: "error" });
+    });
+  };
+  return (
+    <Row label="Series" hint="Compares the sound of the episodes in the folder (named like S01E02). Nothing is stored. Needs FFmpeg.">
+      {on !== null && <Check checked={on} onChange={change} label="Offer to skip the intro" />}
     </Row>
   );
 }
@@ -301,11 +357,19 @@ function Editing({ notify }: { notify: Notify }) {
   );
 }
 
-function Privacy({ privateWindow, onTogglePrivate }: Props) {
+function Privacy({ privateWindow, onTogglePrivate, photoMap, onPhotoMap }: Props) {
   return (
-    <Row label="Private mode" hint="Screenshots, recordings and screen sharing show Lumen as a black window. Ctrl+Shift+P">
-      <Check checked={privateWindow} onChange={onTogglePrivate} label="On" />
-    </Row>
+    <>
+      <Row label="Private mode" hint="Screenshots, recordings and screen sharing show Lumen as a black window. Ctrl+Shift+P">
+        <Check checked={privateWindow} onChange={onTogglePrivate} label="On" />
+      </Row>
+      <Row
+        label="Photos on map"
+        hint="Adds a map of the open folder's photos to the ⋯ menu. The map comes from OpenStreetMap on the internet, which can see the area you look at. Your photos and their places never leave this computer, and Lumen does not remember them."
+      >
+        <Check checked={photoMap} onChange={onPhotoMap} label="On" />
+      </Row>
+    </>
   );
 }
 
@@ -377,6 +441,9 @@ function About({ onShowLog }: { onShowLog(): void }) {
       <Row label="WebView2">{info ? (info.webview ?? "Unknown") : "…"}</Row>
       <Row label="Windows">{info ? (info.windows ?? "Unknown") : "…"}</Row>
       <Row label="FFmpeg">{info ? (info.ffmpeg ?? "Not found (Dolby and DTS sound need it)") : "…"}</Row>
+      <Row label="Film engine" hint="mpv and FFmpeg, free software under the LGPL 2.1 or later.">
+        {info ? (info.filmEngine ?? "Not installed (Settings, Viewer)") : "…"}
+      </Row>
       <Row label="Log file" hint="Useful when reporting a problem.">
         <button type="button" className="btn" onClick={onShowLog} disabled={info !== null && info.logPath === null}>
           Open log folder

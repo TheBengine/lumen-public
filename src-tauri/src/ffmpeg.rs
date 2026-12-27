@@ -1140,7 +1140,7 @@ pub fn extract_subtitles(
 
 /// Runs `ffmpeg <args>` that write their result to stdout and returns it. Polls `cancelled` and
 /// kills the process as soon as it turns true.
-fn capture(args: &[OsString], cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, TranscodeError> {
+pub(crate) fn capture(args: &[OsString], cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, TranscodeError> {
     let tools = require().map_err(TranscodeError::Failed)?;
     let mut child = command(&tools.ffmpeg)
         .args(["-nostdin", "-hide_banner", "-v", "error"])

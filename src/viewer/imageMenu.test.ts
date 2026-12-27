@@ -23,6 +23,8 @@ describe("image menu items", () => {
     expect(imageMenuItems(undefined, () => {})).toEqual([]);
     expect(imageMenuItems({ path: "a.mp4", kind: "video" }, () => {})).toEqual([]);
     expect(imageMenuItems({ path: "a.jpg", kind: "image" }, () => {}).map((i) => i.label)).toEqual(["Set as desktop background"]);
+    // In the viewer also its text.
+    expect(imageMenuItems({ path: "a.jpg", kind: "image" }, () => {}, () => {}).map((i) => i.label)).toEqual(["Select text", "Set as desktop background"]);
   });
   it("runs the command and says how it went", async () => {
     const said: [string, boolean | undefined][] = [];

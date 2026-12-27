@@ -24,6 +24,8 @@ const PREVIEW_BG: [u8; 3] = [0x0e, 0x0e, 0x0f];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MediaRoute {
+    /// A map picture (`/tile/z/x/y`), only while the photo map is open.
+    Tile(u8, u32, u32),
     File(PathBuf),
     Thumb(PathBuf),
     /// The converted (MP4) copy of a video the webview cannot play.
@@ -59,6 +61,9 @@ fn query_value<'a>(query: Option<&'a str>, key: &str) -> Option<&'a str> {
 pub fn parse_route(uri_path: &str, query: Option<&str>) -> Option<MediaRoute> {
     let rest = uri_path.strip_prefix('/').unwrap_or(uri_path);
     let (route, encoded) = rest.split_once('/')?;
+    if route == "tile" {
+        return crate::map_tiles::parse(encoded).map(|(z, x, y)| MediaRoute::Tile(z, x, y));
+    }
     let path = PathBuf::from(percent_decode_str(encoded).decode_utf8().ok()?.into_owned());
     if path.as_os_str().is_empty() {
         return None;
@@ -271,6 +276,8 @@ impl Default for PreviewCache {
 }
 
 pub struct ProtocolState {
+    /// Folder of the kept map pictures.
+    pub map_tiles: PathBuf,
     pub allow: Arc<AllowList>,
     pub thumbs: Arc<ThumbCache>,
     pub previews: PreviewCache,
@@ -296,7 +303,7 @@ fn content_type(ext: &str) -> &'static str {
         "gif" => "image/gif",
         "avif" => "image/avif",
         "bmp" => "image/bmp",
-        "mp4" => "video/mp4",
+        "mp4" | "m4v" => "video/mp4",
         "webm" => "video/webm",
         "mov" => "video/quicktime",
         "mp3" => "audio/mpeg",
@@ -631,11 +638,26 @@ fn serve_thumb(state: &ProtocolState, path: &Path, query: Option<&str>) -> http:
     }
 }
 
+/// A map picture. Not kept by the webview (`no-store`): Settings > Storage clears the only copy.
+fn serve_tile(state: &ProtocolState, at: (u8, u32, u32)) -> http::Response<Vec<u8>> {
+    if !crate::photo_map::is_open() {
+        return plain(403);
+    }
+    match crate::map_tiles::tile(&state.map_tiles, at) {
+        Ok(png) => builder(200).header("Content-Type", "image/png").header("Cache-Control", "no-store").body(png).expect("static response is valid"),
+        Err(e) => {
+            eprintln!("media:// map tile failed: {e}");
+            plain(503)
+        }
+    }
+}
+
 pub fn handle(req: &http::Request<Vec<u8>>, state: &ProtocolState) -> http::Response<Vec<u8>> {
     let Some(route) = parse_route(req.uri().path(), req.uri().query()) else {
         return plain(400);
     };
     let path = match &route {
+        MediaRoute::Tile(z, x, y) => return serve_tile(state, (*z, *x, *y)),
         MediaRoute::File(p) | MediaRoute::Thumb(p) | MediaRoute::Video(p) | MediaRoute::Audio(p) | MediaRoute::Hover(p) => p,
         MediaRoute::Frame { path, .. } | MediaRoute::Sound { path, .. } => path,
         MediaRoute::Preview { path, .. } | MediaRoute::View { path, .. } => path,
@@ -645,6 +667,7 @@ pub fn handle(req: &http::Request<Vec<u8>>, state: &ProtocolState) -> http::Resp
         return plain(403);
     }
     match &route {
+        MediaRoute::Tile(..) => unreachable!("answered above"),
         MediaRoute::File(p) => serve_file(req, p),
         MediaRoute::Thumb(p) => serve_thumb(state, p, req.uri().query()),
         // 404 until `prepare_video` has made the copy.
@@ -747,6 +770,7 @@ mod tests {
         allow.set_folder(folder.to_path_buf());
         let thumbs_dir = folder.join("thumbs-cache-unused");
         ProtocolState {
+            map_tiles: folder.join("map-cache-unused"),
             allow,
             thumbs: Arc::new(ThumbCache::new(thumbs_dir)),
             previews: PreviewCache::new(),

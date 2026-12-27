@@ -2406,6 +2406,11 @@ mod tests {
             let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
             let copy = |a: &Path, b: &Path, p: &dyn Fn(u64) -> bool| {
                 most.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
+                // Until a second copy runs beside the first, however busy the computer is.
+                let begun = std::time::Instant::now();
+                while most.load(SeqCst) < 2 && begun.elapsed() < Duration::from_secs(10) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
                 std::thread::sleep(Duration::from_millis(3));
                 let r = copy2(a, b, p);
                 running.fetch_sub(1, SeqCst);

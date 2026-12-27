@@ -70,7 +70,8 @@ const NAMED_LAYOUTS: Record<string, string> = {
 export function channelsLabel(channels: number, layout: string | null = null): string {
   const raw = layout?.trim() ?? "";
   const l = raw.toLowerCase();
-  const known = l === "" || l === "unknown" ? null : l;
+  // mpv: "unknown6" until the sound is decoded.
+  const known = /^(unknown\d*)?$/.test(l) ? null : l;
   if (known) {
     const named = NAMED_LAYOUTS[known] ?? /^(\d+\.\d+(?:\.\d+)?)(?:\([a-z-]+\))?$/.exec(known)?.[1];
     if (named) return named;
@@ -208,16 +209,17 @@ function rowsOf(pairs: [string, string | null | undefined | false][]): InfoRow[]
   return pairs.filter((p): p is [string, string] => !!p[1]).map(([label, value]) => ({ label, value }));
 }
 
-/** HDR text with the honest Dolby Vision caveats. */
-export function hdrText(hdr: string, dvProfile: number | null): string {
+/** HDR text with the honest Dolby Vision caveats; `film`: it plays in the film engine, which decodes it. */
+export function hdrText(hdr: string, dvProfile: number | null, film = false): string {
   if (hdr !== "Dolby Vision") return hdr;
+  if (film) return dvProfile ? `Dolby Vision profile ${dvProfile}` : hdr;
   if (dvProfile === 5) return "Dolby Vision profile 5 (colours look wrong here: the webview has no Dolby Vision decoder)";
   if (dvProfile === 8) return "Dolby Vision profile 8 (plays as HDR10)";
   return dvProfile ? `Dolby Vision profile ${dvProfile}` : "Dolby Vision";
 }
 
-/** The info panel's sections for a probed file. */
-export function probeSections(p: MediaProbe, bytes: number | null): InfoSection[] {
+/** The info panel's sections for a probed file; `film`: videos play in the film engine. */
+export function probeSections(p: MediaProbe, bytes: number | null, film = false): InfoSection[] {
   const out: InfoSection[] = [];
   out.push({
     title: "File",
@@ -239,9 +241,9 @@ export function probeSections(p: MediaProbe, bytes: number | null): InfoSection[
         ["Display aspect", v.displayAspect ? aspectText(v.displayAspect) : null],
         ["Frame rate", v.fps ? fpsText(v.fps) : null],
         ["Bit depth", v.bitDepth ? `${v.bitDepth}-bit` : null],
-        ["HDR", v.hdr ? hdrText(v.hdr, v.dolbyVisionProfile) : null],
+        ["HDR", v.hdr ? hdrText(v.hdr, v.dolbyVisionProfile, film) : null],
         ["Bit rate", bitrateText(v.bitrate)],
-        ["Plays here", v.webPlayable ? "Yes" : "After conversion"],
+        ["Plays here", film || v.webPlayable ? "Yes" : "After conversion"],
       ]),
     });
   }
@@ -256,7 +258,7 @@ export function probeSections(p: MediaProbe, bytes: number | null): InfoSection[
         ["Atmos", a.atmos ? ATMOS_TEXT : null],
         ["Sample rate", a.sampleRate ? `${Number((a.sampleRate / 1000).toFixed(1))} kHz` : null],
         ["Bit rate", bitrateText(a.bitrate)],
-        ["Plays here", a.webPlayable ? "Yes" : "Converted with FFmpeg when chosen"],
+        ["Plays here", film || a.webPlayable ? "Yes" : "Converted with FFmpeg when chosen"],
       ]),
     });
   });
@@ -265,7 +267,7 @@ export function probeSections(p: MediaProbe, bytes: number | null): InfoSection[
       title: "Subtitles",
       rows: p.subtitles.map((s) => ({
         label: languageLabel(s.language) ?? s.title ?? `Track ${s.order + 1}`,
-        value: [s.codec, s.forced ? "forced" : "", s.isDefault ? "default" : "", s.text ? "" : "picture (not shown)"].filter(Boolean).join(" · "),
+        value: [s.codec, s.forced ? "forced" : "", s.isDefault ? "default" : "", s.text ? "" : film ? "picture" : "picture (not shown)"].filter(Boolean).join(" · "),
       })),
     });
   }

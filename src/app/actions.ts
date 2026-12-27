@@ -20,6 +20,8 @@ export interface ActionContext {
   twoPanes: boolean;
   /** The window is wide enough for two panes. */
   canSplit: boolean;
+  /** "Photos on map" is turned on in Settings. */
+  photoMap: boolean;
 }
 
 export interface AppAction {
@@ -42,6 +44,7 @@ export interface ActionHandlers {
   searchNames(): void;
   searchLibrary(): void;
   findDuplicates(): void;
+  photoMap(): void;
   toggleHidden(): void;
   togglePrivate(): void;
   markAll(): void;
@@ -104,6 +107,7 @@ export function buildActions(h: ActionHandlers): AppAction[] {
     a("search-names", "Search names in this folder", "Folder", onGrid, h.searchNames, "Ctrl+F"),
     a("search-library", "Search the library…", "Folder", (c) => browsing(c), h.searchLibrary, "Ctrl+Shift+F"),
     a("find-duplicates", "Find duplicates…", "Folder", (c) => browsing(c) && c.inFolder, h.findDuplicates),
+    a("photo-map", "Photos on map…", "Folder", (c) => browsing(c) && c.inFolder && c.photoMap, h.photoMap),
     a("toggle-hidden", (c) => (c.showHidden ? "Hide hidden files" : "Show hidden files"), "View", always, h.toggleHidden, "Ctrl+H"),
     ...SORTS.map(([key, label]) => a(`sort-${key}`, `Sort by ${label}`, "View", onGrid, () => h.sortBy(key))),
     a("sort-order", "Reverse the sort order", "View", onGrid, h.toggleSortOrder),

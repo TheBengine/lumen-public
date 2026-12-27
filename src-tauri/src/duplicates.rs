@@ -59,16 +59,16 @@ pub struct DupReport {
     pub online: usize,
 }
 
-/// What `collect` found.
-struct Photos {
-    files: Vec<Entry>,
-    capped: bool,
-    online: usize,
+/// What `collect_photos` found.
+pub(crate) struct Photos {
+    pub files: Vec<Entry>,
+    pub capped: bool,
+    pub online: usize,
 }
 
 /// Photos in `root` (and its subfolders with `recursive`), as the folder listing shows them;
 /// online-only ones are only counted.
-fn collect(root: &Path, recursive: bool, cancel: &AtomicBool) -> Result<Photos, TranscodeError> {
+pub(crate) fn collect_photos(root: &Path, recursive: bool, cancel: &AtomicBool) -> Result<Photos, TranscodeError> {
     let mut out = Vec::new();
     let mut online = 0;
     let mut stack = vec![(root.to_path_buf(), 0usize)];
@@ -79,7 +79,7 @@ fn collect(root: &Path, recursive: bool, cancel: &AtomicBool) -> Result<Photos, 
         let listing = match scan_folder(&dir) {
             Ok(l) => l,
             Err(e) if dir != root => {
-                eprintln!("lumen: duplicates: skipping {}: {e}", dir.display());
+                eprintln!("lumen: skipping {}: {e}", dir.display());
                 continue;
             }
             Err(e) => return Err(TranscodeError::Failed(e)),
@@ -240,7 +240,7 @@ pub fn find_duplicates(
     cancel: &AtomicBool,
     progress: &(dyn Fn(usize, usize) + Sync),
 ) -> Result<DupReport, TranscodeError> {
-    let Photos { files, capped, online } = collect(root, recursive, cancel)?;
+    let Photos { files, capped, online } = collect_photos(root, recursive, cancel)?;
     let total = files.len();
     let prints = fingerprint_all(&files, threads, cancel, progress, &|e: &Entry| fingerprint(cache, Path::new(&e.path)));
     if cancel.load(Ordering::Relaxed) {

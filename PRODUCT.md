@@ -363,6 +363,18 @@ Fast Windows desktop media viewer with image editing and batch tools.
   folder / this sound (both remembered per computer, buttons in the viewer bar for sounds). While a
   sound plays, the next one's FLAC copy is made when the webview can't play it; when the viewer
   reaches it the player waits for that copy instead of starting over. Videos still loop.
+- No pause between sounds in the film engine: the next one is queued in it and follows to the
+  sample, also when a sound repeats itself; the engine goes on first and the viewer then shows that
+  file. A change of sample rate or channels opens the sound device again. A next sound that is only
+  online is not fetched before its turn. In the webview player there is still a short pause.
+- Even loudness (P, on by default, sound files only): every song plays at -16 LUFS, never lifted
+  past a peak of -1 dBFS or by more than 15 dB. ReplayGain and R128 tags are used when there are
+  any, else Lumen measures (the same levels as the waveform). An album played in order shares one
+  gain, so its quiet and loud songs keep their distance; shuffled, each song has its own. A sound
+  waits up to 0.9 s for its gain, and the files themselves are never changed.
+- Equalizer (P, films too, off by default, remembered): one line with six ready-made settings; the
+  five bands (80, 250, 1000, 4000 and 10 000 Hz, ±12 dB) show only for "My own". It is kept out of
+  the viewer bar on purpose.
 - `I` on a sound: every tag (album artist, track/disc, year, genre, composer, comment, pictures),
   encoder, length, size, loudness, sample and true peak, ReplayGain values, lyrics, and a
   spectrogram (Rust: 4096-point FFTs, log frequency from 20 Hz, 800 × 256 levels per file version
@@ -561,6 +573,14 @@ Fast Windows desktop media viewer with image editing and batch tools.
   used as they are; anything else, a turned JPEG, or a file named for another format is written
   upright as a JPEG (q95, up to 7680 px) in `%LOCALAPPDATA%\Lumen\wallpaper` (only the newest
   kept); Windows' own fit setting applies. No shortcut.
+- `W` on a photo (or "Select text" in the viewer's context menu; no button, so it stays out of the
+  way) finds the text in the picture: drag over it, click a word, double-click a line, `Ctrl+A` all,
+  `Ctrl+C` copies (everything when nothing is selected), `Esc` ends. Read in Rust by the text
+  recognition built into Windows (`ocr.rs`): on this computer, nothing downloaded, nothing stored,
+  and forgotten when another photo shows. It uses the first Windows language that has recognition;
+  pictures under 2600 px are doubled first, for small print, and one lying on its side is
+  tried the other ways up. Not in compare; an animation is paused
+  and read at that frame.
 - Compare: up to four photos (`Shift+K` adds one, 2 x 2), linked zoom by default, `L` unlinks;
   the overlay arrows obey the same rule as the keys (never onto a photo already shown).
 - Slideshow: a photo's time starts once it is on screen; Pause/Resume (`Space`), Shuffle; the
@@ -600,6 +620,55 @@ Fast Windows desktop media viewer with image editing and batch tools.
   screenshots) carry the source's colour profile when it is not sRGB (Display P3 HEIC, Adobe RGB
   JPEG, wide-gamut JXL, a RAW's embedded JPEG), so WebView2 colour-manages them exactly like the
   original file, wide-gamut screens included. Pixels are not converted; sRGB sources stay as they are.
+
+## Film engine decisions
+
+- Videos and sound files play in libmpv (`libmpv-2.dll`, the LGPL build) when it is next to
+  `lumen.exe`; sound has a player of its own without a window (`film/music.rs`, `MusicPlayer`). The webview player (`MediaPlayer`, next section) is the fallback: no
+  library, the engine turned off in Settings > Viewer, or a file the engine can't play.
+- Why: the webview shows Dolby Vision wrongly or not at all, has no 12-bit, 4:2:2, ProRes or
+  MPEG-2, bands 10-bit video on 8-bit screens, leaves interlaced video striped, and can't show
+  disc subtitles or send Dolby and DTS untouched to a receiver.
+- The engine draws in a window of its own under the webview; the page is see-through while a film
+  is shown (`film-on`), so every control stays Lumen's own HTML. mpv's own keys, on-screen
+  controls, scripts and config files are off.
+- The rules of the player are shared, not copied: `usePlayerActions` (keys), `useVolume`,
+  `usePicture` (picture modes; `enginePlace` turns its box into mpv's settings) and `useResume`.
+- The page may set only the properties on a fixed list, and open only files the asset scope allows.
+- Subtitles are drawn by the engine, with the colours and places ASS files ask for. Picture
+  subtitles (PGS, VobSub, `.sup`, `.idx`) are offered; a second track can show at the top.
+- Sound device, passthrough, exclusive use and matching the screen's refresh rate are remembered
+  and off by default. Passthrough turns boost, night mode and voice boost off: they need decoded
+  sound. The screen's own refresh rate comes back when fullscreen or the film ends.
+- "When the film ends" (sleep, shut down) is forgotten when Lumen closes, counts down 30 seconds
+  with a Cancel button, and works once.
+- The library is an add-on (below), not part of the installer: 104 MB, which Lumen works without.
+  The simpler player offers it once ("Not now" is remembered). `scripts/fetch-mpv.ps1` puts the
+  same file in place for development builds and tests. Lumen fetches a copy that lies on
+  lumen-public (release `film-engine-1`, with the source), since the builder keeps files 30 days.
+- No DVD or Blu-ray menus: the LGPL build leaves them out. Disc files (VOB, M2TS) play directly.
+
+## Add-ons
+
+- Large parts that are not Lumen's own code are fetched later, when the user asks (Settings), not
+  shipped: `src-tauri/src/addons.rs`, `src/addons/`. Each file has a fixed address, size and
+  SHA-256; nothing is used before it is checked. A stopped download goes on where it was.
+- They lie in `%LOCALAPPDATA%\Lumen\addons\<id>` with a `NOTICE.txt` (licences, sources). "Remove"
+  deletes them, what is in use goes at the next start; uninstalling Lumen deletes them all.
+- Downloads use Windows' own `curl.exe` and `tar.exe`: no network code in Lumen.
+
+## Subtitles from speech
+
+- For films without subtitles: "From the speech" in the player's subtitle choice, in both players.
+  It shows only once the add-on is fetched in Settings > Viewer. Nothing leaves the PC.
+- The add-on: whisper.cpp with Vulkan (any graphics card, not only NVIDIA), the model
+  large-v3-turbo (q5_0) and the Silero speech finder, 0.6 GB in all. The engine is built with
+  `scripts/build-speech-engine.ps1`, since whisper.cpp offers no Windows build with Vulkan. It is a
+  program of its own at below-normal priority, so a fault in it can't take Lumen down.
+- It listens from where the film is shown: 30 seconds, then longer stretches. A jump to a part not
+  yet heard leaves the current stretch and goes on there; the skipped parts come afterwards.
+- The text is in the language spoken. Whisper translates only to English, so Lumen offers none.
+- Lines are kept until Lumen closes. "Save as .srt" puts them beside the film and never overwrites.
 
 ## MPC-class movie mode decisions
 
@@ -1053,3 +1122,30 @@ Fast Windows desktop media viewer with image editing and batch tools.
 - Measured and left out: thumbnails packed together in one file instead of one file each (at most
   0.4 ms a thumbnail, the first time it is read), and work on startup (about 0.36 s, of which some
   0.24 s is Windows creating the webview and about 15 ms is Lumen's own setup).
+
+## Films on a TV, small player and skip intro decisions (December 2026)
+
+- TV: Chromecast and smart TVs with DLNA. Lumen looks for them only while the list is open, serves
+  one film to the one TV's own address at a long random link, stops serving when the film is
+  stopped, and remembers neither. The file is sent as it is when the TV takes it, otherwise ffmpeg
+  converts it while it plays. Tested only with simulated TVs, never a real one.
+- Small player (`O`): Lumen's own window without its frame, on top, in the corner of the screen it
+  was on. Its place is not stored; leaving it gives the window back as it was.
+- Skip intro: the intro is the sound an episode shares with the one next to it, so no list of series
+  is needed. Off by default, because it reads the start of several episodes. Nothing is written to
+  disk.
+
+## Photos on map decisions (December 2026)
+
+- Off until turned on in Settings > Privacy ("Photos on map"). Then ⋯ and the command palette have
+  "Photos on map…" for the open folder, with its subfolders unless unticked. Nothing else shows it.
+- Rust reads each photo's place from its EXIF when the map opens (8 at a time; online-only photos are
+  left out) and groups them per zoom level. Places live in memory while the map is open and are
+  dropped when it closes: no index, no history, nothing in the database.
+- The map is OpenStreetMap's, fetched by Rust over WinHTTP and only while a map with photos is open.
+  Its tile policy is followed: only tiles on screen, Lumen's own User-Agent, visible credit, tiles kept
+  as long as the server says (`map` folder, 100 MB at most, Settings > Storage) and then checked
+  with their ETag. Turning the setting off deletes them, since they show which areas were looked at.
+- No map library and no bundled map: the view is about 150 lines of arithmetic (`src/map/mapModel.ts`).
+- A click on a marker lists its photos under the map, newest first; a click on one opens it in the
+  viewer, in its own folder. Videos are not placed.

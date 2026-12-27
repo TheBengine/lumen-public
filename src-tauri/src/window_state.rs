@@ -116,9 +116,10 @@ fn hwnd(window: &WebviewWindow) -> Result<HWND, MediaError> {
     window.hwnd().map_err(|e| MediaError::Io(format!("no window handle: {e}")))
 }
 
-/// The window's placement now; `None` in fullscreen (that rectangle is the monitor, not the window).
+/// The window's placement now; `None` in fullscreen (that rectangle is the monitor, not the window)
+/// and as the small player.
 pub fn capture(window: &WebviewWindow) -> Option<Placement> {
-    if window.is_fullscreen().unwrap_or(false) {
+    if crate::mini::is_on() || window.is_fullscreen().unwrap_or(false) {
         return None;
     }
     let h = hwnd(window).ok()?;
@@ -259,6 +260,11 @@ pub fn show_once(app: &AppHandle, why: &'static str) {
                 // SAFETY: `h` is this process's live main window. The return value is the previous
                 // visibility, not an error.
                 let _ = unsafe { ShowWindow(h, cmd) };
+                // The window library keeps its own note of what is visible. Without this it still
+                // believes the window is hidden, and hides it at the first change to fullscreen.
+                if let Err(e) = w.show() {
+                    eprintln!("lumen: could not show the window: {e}");
+                }
             }
             Err(e) => {
                 eprintln!("lumen: {e}; showing the window without its saved state");
