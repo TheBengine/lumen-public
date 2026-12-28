@@ -44,6 +44,8 @@ export interface OpenResult {
 }
 
 export type SortKey = "name" | "modified" | "size" | "type" | "rating" | "taken";
+/** Date headings in folders sorted by a date (src-tauri/src/commands.rs `DateSplit`). */
+export type DateSplit = "off" | "day" | "month";
 export type Filter = "all" | "image" | "video" | "audio";
 export type RatingFilter = "any" | "1" | "2" | "3" | "4" | "5" | "rejected" | "unrated";
 

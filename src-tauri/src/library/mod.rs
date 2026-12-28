@@ -354,9 +354,16 @@ impl Db {
             let mut up_copies_under = tx.prepare_cached(
                 "UPDATE edit_copies SET path = ?3 || substr(path, ?4) WHERE ulower(path) >= ?1 AND ulower(path) < ?2",
             )?;
+            // What a folder is sorted by goes with it.
+            let mut up_sort = tx.prepare_cached("UPDATE OR REPLACE folder_sort SET folder = ?2 WHERE ulower(folder) = ?1")?;
+            let mut up_sorts_under = tx.prepare_cached(
+                "UPDATE OR REPLACE folder_sort SET folder = ?3 || substr(folder, ?4)
+                 WHERE ulower(folder) >= ?1 AND ulower(folder) < ?2",
+            )?;
             for c in changes {
                 let (old_key, new_key) = (key(&c.old), key(&c.new));
                 if c.folder {
+                    up_sort.execute(params![old_key, c.new])?;
                     let (old_lo, old_hi) = (format!("{old_key}\\"), format!("{old_key}]"));
                     let (new_lo, new_hi) = (format!("{new_key}\\"), format!("{new_key}]"));
                     if new_key != old_key {
@@ -370,7 +377,8 @@ impl Db {
                     let new_path = format!("{}\\", c.new);
                     up_files_under.execute(params![old_lo, old_hi, new_path, path_rest, new_lo, key_rest])?;
                     up_edits_under.execute(params![old_lo, old_hi, &new_path, path_rest])?;
-                    up_copies_under.execute(params![old_lo, old_hi, new_path, path_rest])?;
+                    up_copies_under.execute(params![old_lo, old_hi, &new_path, path_rest])?;
+                    up_sorts_under.execute(params![old_lo, old_hi, new_path, path_rest])?;
                 } else {
                     if new_key != old_key {
                         // Whatever the destination had is stale: the moved file replaces it.
@@ -980,6 +988,20 @@ mod tests {
         assert_eq!(count(&db, "files"), 2);
         assert_eq!(count(&db, "ratings"), 2);
         assert_eq!((count(&db, "file_tags"), count(&db, "tags")), (0, 0));
+    }
+
+    #[test]
+    fn a_folder_keeps_its_sort_when_it_is_renamed() {
+        let db = Db::open_in_memory().unwrap();
+        db.save_folder_sort("C:\\p\\Tur", SortKey::Taken, true).unwrap();
+        db.save_folder_sort("C:\\p\\Tur\\Dag 1", SortKey::Size, false).unwrap();
+        db.save_folder_sort("C:\\p\\Tur 2", SortKey::Type, false).unwrap();
+        db.paths_changed(&[PathChange { old: "C:\\p\\Tur".into(), new: "C:\\p\\Ferie".into(), folder: true }]).unwrap();
+        let sort = |f: &str| db.view_state(f).unwrap().map(|v| (v.sort, v.sort_desc));
+        assert_eq!(sort("C:\\p\\Ferie"), Some((SortKey::Taken, true)));
+        assert_eq!(sort("C:\\p\\Ferie\\Dag 1"), Some((SortKey::Size, false)));
+        assert_eq!(sort("C:\\p\\Tur"), None);
+        assert_eq!(sort("C:\\p\\Tur 2"), Some((SortKey::Type, false)));
     }
 
     #[test]

@@ -18,11 +18,11 @@ import FileJobs from "../fileops/FileJobs";
 import NewFolderDialog from "../fileops/NewFolderDialog";
 import FileHistory from "../fileops/FileHistory";
 import QuickStrip from "../fileops/QuickStrip";
-import type { MenuAt } from "../fileops/Menu";
+import type { MenuAt, MenuItem } from "../fileops/Menu";
 import MoveMenu from "../fileops/MoveMenu";
 import QuickFolders from "../fileops/QuickFolders";
 import { TOAST_MS } from "../fileops/Toast";
-import type { Entry, LaunchTarget, SortKey } from "../lib/types";
+import type { DateSplit, Entry, LaunchTarget, SortKey } from "../lib/types";
 import StartScreen from "../start/StartScreen";
 import Viewer from "../viewer/Viewer";
 import type { ViewerHandle } from "../viewer/Viewer";
@@ -46,6 +46,7 @@ import Sidebar from "../places/Sidebar";
 import { isPinned } from "../places/placesModel";
 import { useSidebarVisibility } from "../places/sidebarVisibility";
 import { browseKeyAction } from "./browseKeys";
+import { isDateSort } from "../grid/dateSections";
 import { statusText } from "../grid/status";
 import PaneView from "./PaneView";
 import PaneDivider from "./PaneDivider";
@@ -73,9 +74,16 @@ const SLOW_OPEN_MS = 400;
 const SORT_LABELS: { value: SortKey; label: string }[] = [
   { value: "name", label: "Name" },
   { value: "modified", label: "Date modified" },
+  { value: "taken", label: "Date taken" },
   { value: "size", label: "Size" },
   { value: "type", label: "Type" },
   { value: "rating", label: "Rating" },
+];
+
+const DATE_SPLITS: { value: DateSplit; label: string }[] = [
+  { value: "off", label: "Off" },
+  { value: "day", label: "By day" },
+  { value: "month", label: "By month" },
 ];
 
 interface TabViewProps {
@@ -531,6 +539,20 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
   gridPrefsRef.current = gridPrefs;
   const showNames = gridPrefs.names;
   const toggleNames = useCallback(() => changeGridPrefs({ names: !gridPrefsRef.current.names }), [changeGridPrefs]);
+  /** Date headings, in every folder sorted by a date. Turned on in one that is not, they sort it by date, newest first. */
+  const splitDates = gridPrefs.dates;
+  const setSplitDates = useCallback(
+    (dates: DateSplit) => {
+      changeGridPrefs({ dates });
+      const vs = viewStateRef.current;
+      if (dates !== "off" && vs && !isDateSort(vs.sort)) setViewState({ sort: "taken", sortDesc: true });
+    },
+    [changeGridPrefs, setViewState, viewStateRef],
+  );
+  const splitDatesMenu: MenuItem = {
+    label: "Split by date",
+    submenu: DATE_SPLITS.map((s) => ({ label: splitDates === s.value ? `${s.label} ✓` : s.label, onSelect: () => setSplitDates(s.value) })),
+  };
   const toggleSavedSidebar = useCallback(() => changeGridPrefs({ places: !gridPrefsRef.current.places }), [changeGridPrefs]);
   // A narrow window opens the sidebar over the grid instead, without changing the setting.
   const sidebar = useSidebarVisibility(gridPrefs.places, toggleSavedSidebar);
@@ -1017,6 +1039,7 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
     undo: () => fileActions.run({ type: "undo" }),
     redo: () => fileActions.run({ type: "redo" }),
     sortBy: (sort) => setViewState({ sort }),
+    splitDates: setSplitDates,
     toggleSortOrder: () => viewStateRef.current && setViewState({ sortDesc: !viewStateRef.current.sortDesc }),
     settings: () => setSettingsOpen(true),
     shortcuts: () => setHelpOpen(true),
@@ -1050,6 +1073,7 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
     onRename: rename,
     onRenameCancel: cancelRename,
     showNames,
+    splitDates,
     onEditMarked: editMarked,
   };
 
@@ -1148,6 +1172,7 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
           onToggleHidden={toggleHidden}
           showNames={showNames}
           onToggleNames={toggleNames}
+          splitDatesMenu={splitDatesMenu}
           onShowShortcuts={() => setHelpOpen(true)}
           onFindDuplicates={() => setDupOpen(true)}
           onPhotoMap={gridPrefs.map ? () => setMapOpen(true) : undefined}
@@ -1293,6 +1318,7 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
               })),
             },
             { label: viewState.sortDesc ? "Ascending" : "Descending", onSelect: () => setViewState({ sortDesc: !viewState.sortDesc }) },
+            splitDatesMenu,
             { label: "Select all", hint: "Ctrl+A", onSelect: actions.find((a) => a.id === "mark-all")!.run, disabled: items.files.length === 0 },
             { label: "Show in Explorer", onSelect: () => folderPath && void fileActions.reveal([folderPath]), disabled: !folderPath, divider: true },
             { label: "Copy folder path", onSelect: () => folderPath && void fileActions.copyPath([folderPath]), disabled: !folderPath },

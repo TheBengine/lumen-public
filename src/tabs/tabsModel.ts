@@ -15,7 +15,7 @@ export const RATIO_STEP = 0.02;
  * width) each pane then still shows two columns of default-size tiles. Narrower, a split tab
  * shows its active pane alone and shows both again when the window is wide enough.
  */
-export const SPLIT_MIN_WIDTH = 960;
+export const SPLIT_MIN_WIDTH = 970;
 /** What a tab on the start screen is called. */
 export const START_LABEL = "Start";
 

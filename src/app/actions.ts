@@ -1,4 +1,4 @@
-import type { SortKey } from "../lib/types";
+import type { DateSplit, SortKey } from "../lib/types";
 import type { ShellScreen } from "./shellRules";
 
 /** What the command palette knows about the app right now; decides which actions it offers. */
@@ -54,6 +54,8 @@ export interface ActionHandlers {
   redo(): void;
   sortBy(sort: SortKey): void;
   toggleSortOrder(): void;
+  /** Date headings in folders sorted by a date. */
+  splitDates(split: DateSplit): void;
   settings(): void;
   shortcuts(): void;
   setDefault(): void;
@@ -81,6 +83,7 @@ const tabs = (c: ActionContext) => c.screen === "grid" || c.screen === "start";
 const SORTS: [SortKey, string][] = [
   ["name", "name"],
   ["modified", "date modified"],
+  ["taken", "date taken"],
   ["size", "size"],
   ["type", "type"],
   ["rating", "rating"],
@@ -111,6 +114,9 @@ export function buildActions(h: ActionHandlers): AppAction[] {
     a("toggle-hidden", (c) => (c.showHidden ? "Hide hidden files" : "Show hidden files"), "View", always, h.toggleHidden, "Ctrl+H"),
     ...SORTS.map(([key, label]) => a(`sort-${key}`, `Sort by ${label}`, "View", onGrid, () => h.sortBy(key))),
     a("sort-order", "Reverse the sort order", "View", onGrid, h.toggleSortOrder),
+    a("split-dates-day", "Split by date: by day", "View", onGrid, () => h.splitDates("day")),
+    a("split-dates-month", "Split by date: by month", "View", onGrid, () => h.splitDates("month")),
+    a("split-dates-off", "Split by date: off", "View", onGrid, () => h.splitDates("off")),
     a("split", (c) => (c.split ? "Close the second pane" : "Two folders side by side"), "View", (c) => onGrid(c) && (c.split || (c.canSplit && c.inFolder)), h.toggleSplit, "F3"),
     a("switch-pane", "Go to the other pane", "View", (c) => onGrid(c) && c.twoPanes, h.switchPane, "F6"),
     a("mark-mode", (c) => (c.markMode ? "Stop marking" : "Mark images to edit"), "Files", onGrid, h.toggleMarkMode, "E"),

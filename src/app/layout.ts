@@ -17,8 +17,8 @@ export function tileSize(thumbSize: number): number {
 export function zoomTile(tile: number, steps: number): number {
   return Math.round(Math.max(MIN_TILE, Math.min(MAX_TILE, tile * Math.pow(ZOOM_STEP, steps))));
 }
-/** Grid gap in px. Mirrors `--gap`. */
-export const GAP = 6;
+/** Grid gap in px. Mirrors `--grid-gap`. */
+export const GAP = 10;
 
 /** Columns that fit in `width` px. Always >= 1, also before layout when the width is 0 or not finite. */
 export function columnsFor(width: number, tile: number): number {
@@ -37,25 +37,110 @@ export function restoreOffset(saved: number, viewport: number, rowStart: number,
   return Math.max(0, rowEnd + GAP - viewport);
 }
 
+/**
+ * Scroll offset after the viewport changed height (the window left fullscreen, the small player or
+ * was resized): a row (top `rowStart`, height `rowHeight`) that was on screen at `scrollTop` in the
+ * old viewport stays fully on screen; one the user had scrolled away from moves nothing.
+ */
+export function resizedOffset(scrollTop: number, before: number, after: number, rowStart: number, rowHeight: number): number {
+  const wasOnScreen = rowStart + rowHeight > scrollTop && rowStart < scrollTop + before;
+  return wasOnScreen ? restoreOffset(scrollTop, after, rowStart, rowHeight) : scrollTop;
+}
+
 export interface Geometry {
   tile: number;
   columns: number;
+  /** The rows of a grid with date headings; without it every row is full and one step high. */
+  rows?: SectionRows;
+}
+
+/** Room a date heading takes above the first row of its section. */
+export const HEADING = 40;
+
+/** Rows when a list is split in sections: each section starts a new row, under its heading. */
+export interface SectionRows {
+  /** The first cell of each row. */
+  starts: number[];
+  /** The top of each row's tiles, in content px (its heading is above that). */
+  tops: number[];
+  /** Per row: which section starts there (its heading is drawn), else -1. */
+  headings: number[];
+  /** Height of the whole content. */
+  height: number;
+}
+
+/** Lays `count` cells out in rows; `sections` are the cells that start a section, ascending. */
+export function sectionRows(count: number, sections: readonly number[], tile: number, columns: number): SectionRows {
+  const cols = Math.max(1, columns);
+  const out: SectionRows = { starts: [], tops: [], headings: [], height: 0 };
+  let y = GAP;
+  let next = 0;
+  for (let cell = 0; cell < count; ) {
+    while (next < sections.length && sections[next] < cell) next++;
+    const heading = sections[next] === cell ? next++ : -1;
+    if (heading >= 0) y += HEADING;
+    out.starts.push(cell);
+    out.tops.push(y);
+    out.headings.push(heading);
+    y += tile + GAP;
+    cell = Math.min(cell + cols, sections[next] ?? count, count);
+  }
+  out.height = y + GAP;
+  return out;
+}
+
+/** The last index in ascending `list` whose value is at most `v`, or 0. */
+function lastAtMost(list: readonly number[], v: number): number {
+  let lo = 0;
+  let hi = list.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (list[mid] <= v) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+/** The row that holds cell `index`. */
+export function rowOf(index: number, g: Geometry): number {
+  return g.rows ? lastAtMost(g.rows.starts, index) : Math.floor(index / Math.max(1, g.columns));
+}
+
+/** How many rows `count` cells take. */
+export function rowTotal(count: number, g: Geometry): number {
+  return g.rows ? g.rows.starts.length : Math.ceil(count / Math.max(1, g.columns));
+}
+
+/** The cells of `row`: from the first up to (not including) the second. */
+export function rowCells(row: number, g: Geometry, count: number): [number, number] {
+  if (!g.rows) return [Math.min(count, row * g.columns), Math.min(count, (row + 1) * g.columns)];
+  return [g.rows.starts[row] ?? count, g.rows.starts[row + 1] ?? count];
+}
+
+/** Top of `row`'s tiles, in content px. */
+export function tilesTop(row: number, g: Geometry): number {
+  return g.rows ? (g.rows.tops[row] ?? GAP) : GAP + row * (g.tile + GAP);
+}
+
+/** The row at content `y`: the last one whose tiles start at or above it, or 0. */
+export function rowAt(y: number, g: Geometry): number {
+  return g.rows ? lastAtMost(g.rows.tops, y) : Math.max(0, Math.floor((y - GAP) / (g.tile + GAP)));
 }
 
 /** Grid cell index at content point (x, y), or -1 in a gap, past the last column or below the end. */
 export function cellAt(x: number, y: number, g: Geometry, count: number): number {
-  const row = Math.floor((y - GAP) / (g.tile + GAP));
+  const row = rowAt(y, g);
   const col = Math.floor((x - GAP) / (g.tile + GAP));
-  if (row < 0 || col < 0 || col >= g.columns) return -1;
+  if (col < 0 || col >= g.columns) return -1;
   const inX = x - GAP - col * (g.tile + GAP) < g.tile;
-  const inY = y - GAP - row * (g.tile + GAP) < g.tile;
-  const i = row * g.columns + col;
-  return inX && inY && i < count ? i : -1;
+  const inRow = y - tilesTop(row, g);
+  const [first, end] = rowCells(row, g, count);
+  return inX && inRow >= 0 && inRow < g.tile && first + col < end ? first + col : -1;
 }
 
 /** Top of the row holding cell `index`, in content px. */
 export function rowTop(index: number, g: Geometry): number {
-  return GAP + Math.floor(index / Math.max(1, g.columns)) * (g.tile + GAP);
+  return tilesTop(rowOf(index, g), g);
 }
 
 /**
@@ -83,12 +168,11 @@ export function zoomAnchor(
   pointer: { x: number; y: number } | null,
 ): ZoomAnchor | null {
   if (count <= 0 || viewport <= 0) return null;
-  const rowHeight = g.tile + GAP;
   if (pointer && pointer.y >= 0 && pointer.y < viewport) {
     const contentY = scrollTop + pointer.y;
-    const row = Math.max(0, Math.floor((contentY - GAP) / rowHeight));
+    const [first, end] = rowCells(rowAt(contentY, g), g, count);
     const col = Math.min(g.columns - 1, Math.max(0, Math.floor((pointer.x - GAP) / (g.tile + GAP))));
-    const index = Math.min(count - 1, row * g.columns + col);
+    const index = Math.min(count - 1, first + col, Math.max(first, end - 1));
     const top = rowTop(index, g);
     return { index, viewportY: pointer.y, fraction: Math.min(1, Math.max(0, (contentY - top) / g.tile)) };
   }
@@ -96,8 +180,7 @@ export function zoomAnchor(
     const top = rowTop(selected, g);
     if (top + g.tile > scrollTop && top < scrollTop + viewport) return { index: selected, viewportY: top - scrollTop, fraction: 0 };
   }
-  const row = Math.max(0, Math.floor((scrollTop - GAP) / rowHeight));
-  const index = Math.min(count - 1, row * g.columns);
+  const index = Math.min(count - 1, rowCells(rowAt(scrollTop, g), g, count)[0]);
   return { index, viewportY: rowTop(index, g) - scrollTop, fraction: 0 };
 }
 
@@ -108,8 +191,7 @@ export function anchoredScrollTop(anchor: ZoomAnchor, g: Geometry): number {
 
 /** Height of the grid's content for `count` cells (rows plus the gaps above and below). */
 export function contentHeight(count: number, g: Geometry): number {
-  const rows = Math.ceil(count / Math.max(1, g.columns));
-  return 2 * GAP + rows * (g.tile + GAP);
+  return g.rows ? g.rows.height : 2 * GAP + rowTotal(count, g) * (g.tile + GAP);
 }
 
 /** Whole rows that fit in the viewport (Page Up / Page Down), at least one. */

@@ -14,13 +14,13 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: () => Promise.resolve() }
 vi.mock("../lib/api", () => ({ setVisibleThumbs: () => Promise.resolve(null), mediaInfo: () => new Promise(() => {}) }));
 
 const dom = installMiniDom();
-// Layout the minimal DOM does not have: a 436 x 400 px grid at the window's top left corner
+// Layout the minimal DOM does not have: a 460 x 400 px grid at the window's top left corner
 // (100 px tiles in 4 columns), never scrolled.
 const captured: number[] = [];
 Object.defineProperties(MiniElement.prototype, {
-  clientWidth: { get: () => 436 },
+  clientWidth: { get: () => 460 },
   clientHeight: { get: () => 400 },
-  offsetWidth: { get: () => 436 },
+  offsetWidth: { get: () => 460 },
   offsetHeight: { get: () => 400 },
   scrollTop: { value: 0, writable: true },
   scrollTo: { value() {} },
@@ -58,7 +58,7 @@ const files = ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg", "f.jpg", "g.jpg"].ma
 const view: ViewState = { folder: DIR, scrollOffset: 0, selectedPath: null, sort: "name", sortDesc: false, filter: "all", thumbSize: 100, ratingFilter: "any", tagFilter: null };
 
 /** The middle of the cell in `col`, `row` (window px; the grid is at 0, 0). */
-const at = (col: number, row: number) => ({ clientX: 6 + col * 106 + 50, clientY: 6 + row * 106 + 50 });
+const at = (col: number, row: number) => ({ clientX: 10 + col * 110 + 50, clientY: 10 + row * 110 + 50 });
 
 function mount() {
   const log = {
@@ -239,7 +239,7 @@ describe("grid: Ctrl + drag selects", () => {
   it("a plain drag from the space between tiles still replaces the marks", () => {
     const m = mount();
     // The gap between the two rows, under column 1.
-    m.send(m.scroll, "pointerdown", { clientX: 6 + 106 + 50, clientY: 6 + 103, buttons: 1 });
+    m.send(m.scroll, "pointerdown", { clientX: 10 + 110 + 50, clientY: 10 + 103, buttons: 1 });
     expect(captured).toEqual([7]);
     m.send(m.scroll, "pointermove", { ...at(2, 1), buttons: 1 });
     expect(m.log.starts).toBe(1);

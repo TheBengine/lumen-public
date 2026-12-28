@@ -634,6 +634,16 @@ pub async fn set_visible_thumbs(app: AppHandle, view: String, paths: Vec<String>
     .await
 }
 
+/// Date headings in folders sorted by a date: none, one per day or one per month.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DateSplit {
+    #[default]
+    Off,
+    Day,
+    Month,
+}
+
 /// Grid display choices from the ⋯ menu, remembered in the settings table.
 #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -645,17 +655,26 @@ pub struct GridPrefs {
     /// "Photos on map" is offered (setting `map.enabled`, off by default: its map comes from the internet).
     #[serde(default)]
     pub map: bool,
+    /// Folders sorted by a date are split by date (setting `grid.dates`, off by default).
+    #[serde(default)]
+    pub dates: DateSplit,
 }
 
 const SETTING_PHOTO_MAP: &str = "map.enabled";
 const SETTING_GRID_NAMES: &str = "grid.names";
 const SETTING_PLACES_OPEN: &str = "places.open";
+const SETTING_GRID_DATES: &str = "grid.dates";
 
 pub(crate) fn get_grid_prefs_impl(db: &crate::db::Db) -> Result<GridPrefs, MediaError> {
     Ok(GridPrefs {
         names: db.get_setting(SETTING_GRID_NAMES)?.as_deref() == Some("1"),
         places: db.get_setting(SETTING_PLACES_OPEN)?.as_deref() != Some("0"),
         map: db.get_setting(SETTING_PHOTO_MAP)?.as_deref() == Some("1"),
+        dates: match db.get_setting(SETTING_GRID_DATES)?.as_deref() {
+            Some("day") => DateSplit::Day,
+            Some("month") => DateSplit::Month,
+            _ => DateSplit::Off,
+        },
     })
 }
 
@@ -663,7 +682,15 @@ pub(crate) fn set_grid_prefs_impl(db: &crate::db::Db, prefs: &GridPrefs) -> Resu
     let flag = |b: bool| if b { "1" } else { "0" };
     db.set_setting(SETTING_GRID_NAMES, flag(prefs.names))?;
     db.set_setting(SETTING_PLACES_OPEN, flag(prefs.places))?;
-    db.set_setting(SETTING_PHOTO_MAP, flag(prefs.map))
+    db.set_setting(SETTING_PHOTO_MAP, flag(prefs.map))?;
+    db.set_setting(
+        SETTING_GRID_DATES,
+        match prefs.dates {
+            DateSplit::Off => "off",
+            DateSplit::Day => "day",
+            DateSplit::Month => "month",
+        },
+    )
 }
 
 #[tauri::command]
@@ -728,6 +755,12 @@ pub async fn get_view_state(app: AppHandle, folder: String) -> Result<Option<Vie
 #[tauri::command]
 pub async fn save_view_state(app: AppHandle, state: ViewState) -> Result<(), MediaError> {
     blocking(&app, move |_, st| lock(&st.db).save_view_state(&state)).await
+}
+
+/// The user chose what to sort `folder` by.
+#[tauri::command]
+pub async fn save_folder_sort(app: AppHandle, folder: String, sort: SortKey, sort_desc: bool) -> Result<(), MediaError> {
+    blocking(&app, move |_, st| lock(&st.db).save_folder_sort(&folder, sort, sort_desc)).await
 }
 
 #[tauri::command]
@@ -1135,9 +1168,10 @@ mod tests {
     #[test]
     fn grid_prefs_roundtrip() {
         let db = crate::db::Db::open_in_memory().unwrap();
-        assert_eq!(get_grid_prefs_impl(&db).unwrap(), GridPrefs { names: false, places: true, map: false });
-        set_grid_prefs_impl(&db, &GridPrefs { names: true, places: false, map: true }).unwrap();
-        assert_eq!(get_grid_prefs_impl(&db).unwrap(), GridPrefs { names: true, places: false, map: true });
+        assert_eq!(get_grid_prefs_impl(&db).unwrap(), GridPrefs { names: false, places: true, map: false, dates: DateSplit::Off });
+        let all = GridPrefs { names: true, places: false, map: true, dates: DateSplit::Month };
+        set_grid_prefs_impl(&db, &all).unwrap();
+        assert_eq!(get_grid_prefs_impl(&db).unwrap(), all);
         let p: GridPrefs = serde_json::from_value(serde_json::json!({ "names": false, "places": true })).unwrap();
         set_grid_prefs_impl(&db, &p).unwrap();
         assert_eq!(get_grid_prefs_impl(&db).unwrap(), p);

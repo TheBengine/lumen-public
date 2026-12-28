@@ -9,12 +9,14 @@ Calm, dark, media-first. The UI recedes; thumbnails and photos are the content.
 | `--bg` | `#0e0e0f` | App background, behind thumbnails (also the alpha-flatten colour for thumbs) |
 | `--surface` | `#17171a` | Top bar, start-screen lists |
 | `--surface-2` | `#222226` | Controls, hover, selected chip, placeholder tiles |
+| `--folder-front`, `--folder-back` | `#2c2c31`, `#4a4a54` | Folder tiles only: the front, and the tab behind it |
 | `--text` | `#ececf0` | Primary text |
 | `--text-muted` | `#a3a3ad` | Secondary labels |
 | `--accent` | `#8fb3ff` | Selection and keyboard focus only |
 | `--danger` | `#ff8a80` | Error messages |
 | `--radius` | `6px` | All corners |
-| `--gap` | `6px` | Grid gap and base spacing unit |
+| `--gap` | `6px` | Base spacing unit |
+| `--grid-gap` | `10px` | Between the grid's tiles and around them (`GAP` in `src/app/layout.ts`) |
 | Tile size | `80–520px`, default `170px` | Free size (`thumbSize` in px; old views stored 0/1/2 = 120/170/240). Ctrl + wheel, Ctrl + `+`/`-`/`0`, or the Size slider. Thumbnails are rendered at 480px |
 | `--font` | `"Segoe UI Variable Text", "Segoe UI", system-ui` | Everything |
 
@@ -39,7 +41,7 @@ it and every other font size is in `rem` (1rem = 16px at 100 %) or `em`, never `
 - The accent marks selection (selected chip, selected tile, slider thumb) and keyboard focus
   (`:focus-visible` 2px outline, 2px offset). It is never used as decoration or for primary buttons.
 - Errors use `--danger` text on the existing surface, no coloured panels.
-- Thumbnails sit directly on `--bg` with even `--gap`.
+- Thumbnails sit directly on `--bg` with even `--grid-gap`.
 - Icons are inline SVG, 16px, 1.5px stroke, `currentColor`; icon-only buttons carry `aria-label`.
 - Every interactive element is keyboard reachable with a visible focus ring; hit targets 28px+.
 - Motion: none beyond 120ms colour transitions; respect `prefers-reduced-motion`.
@@ -55,7 +57,7 @@ the bottom. Same tokens and rules as above; no new colours.
 | Crop frame | 1px border `rgb(236 236 240 / 0.85)`; rule-of-thirds lines 1px at 0.4 alpha |
 | Crop handle | visible 8px square in `--text` with a 1px `rgb(14 14 15 / 0.7)` outline; hit area 28px square at corners, a 16px-thick strip centred on each edge (inset 14px from the corners) |
 | Crop dim | outside the crop is dimmed to 40 % by the preview shader (`src/editor/shaders.ts`, `u_mode` 0); the frame itself is drawn by `CropFrame.tsx` |
-| Mark badge (grid) | 20px filled `--accent` circle at top 6px / right 6px with a 14px check in `--bg`; the marked tile also gets the 2px `--accent` inset outline |
+| Mark badge (grid) | 20px filled `--accent` circle at top 6px / right 6px with a 14px check in `--bg`; the marked tile also gets the tile ring |
 | Edited dot (grid) | 9px `--text` dot at top 8px / left 8px with a 1.5px `--bg` outline |
 | Filmstrip | 72px high on `--bg`, items 6px from the top, current item 2px `--accent` inset outline |
 | Filmstrip state dot | 9px at top 5px / right 5px: edited = filled `--text`, saved/re-encoded = `--bg` fill with a 2px `--text` ring, failed = filled `--danger`; each also has a text label |
@@ -87,7 +89,7 @@ remove button (`--surface`, top right) shows on hover and keyboard focus.
 |---|---|
 | Rating badge (grid) | bottom 6px / left 6px on `--bg`, `--text` stars at 11px, 1px letter spacing; on video tiles it sits right of the play marker (`left: 36px`) |
 | Rejected tile | tile art at 45 % opacity (play marker and duration badge stay full); a `--danger` ✕ in the rating badge |
-| Cut tile | the picture, icon and folder mark at 35 % opacity while the file or folder waits for a paste (as Explorer); the name (`--text` on `--surface`), badges, play marker and "Needs … Extension" notes keep full contrast; the tile's label adds "cut" |
+| Cut tile | the picture or icon at 35 % opacity while the file or folder waits for a paste (as Explorer); the name (`--text` on `--surface`), badges, play marker and "Needs … Extension" notes keep full contrast; the tile's label adds "cut" |
 | Viewer overlay | stars in `--accent`, "Rejected" in `--danger`, tags as chips |
 | Menu | `--surface-2`, 4px padding, items 28px high, focused item `#2c2c31`, hints and arrows `--text-muted`, dividers 1px `--surface` |
 | Dialog | `--surface-2` card, width `min(520px, 100vw − 32px)`, padding `calc(var(--gap) * 3)`, scrim `rgb(14 14 15 / 0.6)`; buttons on `--surface`; destructive buttons use `--danger` text |
@@ -136,7 +138,8 @@ remove button (`--surface`, top right) shows on hover and keyboard focus.
 | Go to time | The standard dialog, `min(380px, 100vw − 32px)` wide: one field ("1:23:45, 83:45, 4500 or 50%"), the current time in `--text-muted`, problems in `--danger`, Cancel and Go |
 | Track menus | Sound track and subtitles selects in the controls, one rule for both: a 12px `--text-muted` name ("Sound", "Subtitles") 6px before the select, the options without a prefix; the selects keep `aria-label` "Sound track" / "Subtitles" |
 | Media icons | Mute toggles the speaker icon to a speaker with a cross; settings is a two-slider icon; both 16px, 1.5px stroke, 30px buttons |
-| Folder preview | Mosaic of up to 4 pictures with 4px `--bg` gaps (1 full, 2 halves, 3 as one half + two quarters, 4 as 2 × 2), cover-cropped; 24px `--bg` square with the folder icon at top/left 6px |
+| Folder tile | Drawn as a folder, so it never looks like a photo or video: a `--folder-back` tab (44 % wide) and 3px top edge, a `--folder-front` front with the name centred at the bottom, and between them a small square preview (8 % padding, 3px radius). The preview is a mosaic of up to 4 pictures with 4px `--bg` gaps (1 full, 2 halves, 3 as one half + two quarters, 4 as 2 × 2), cover-cropped; without pictures the 32px folder icon in `--text-muted` |
+| Tile ring | selected (also the file last open in the viewer), marked and drop-target tiles: a 2px `--accent` ring drawn over the picture (`::after`); only marked tiles have the check |
 | Info panel | `--surface` column on the right, `clamp(260px, 22vw, 320px)`; the image (or player) and overlay shrink to make room; labels `--text-muted`, values `--text`. Videos and sound: sections (File, Video, Sound 1…, Subtitles) with 600-weight titles; notes such as "HDR video: turn on HDR in Windows display settings for full brightness" on a `--surface-2` block |
 | Slideshow note | `--surface` pill at the bottom centre with seconds select and Stop; fades with the overlay when idle |
 | Shortcut overview | Dialog up to 980px wide, three columns of groups; keys as `kbd` on `--surface`, 4px corners |
@@ -163,7 +166,7 @@ remove button (`--surface`, top right) shows on hover and keyboard focus.
 | Tag filter | Same select as the rating filter, "Any tag" then "Name (count)" |
 | Status strip | 28px `--surface` strip under the grid, `--text-muted`, tabular numbers |
 | Sharp thumbnails | No visual change: the 480 px picture is swapped for the 1024 px one when it has loaded |
-| Video hover preview | The frame under the pointer replaces the poster inside the tile's picture area (same `contain` fit on `--bg`), under the play marker, duration badge, rating and check. Position line: 3px track along the top edge, `rgb(14 14 15 / 0.6)`, filled from the left to the pointer in `--text` (2px inside the edge on selected and marked tiles, clear of the outline); no knob, no time label, no animation. Only when a preview takes longer than 0.4 s: "Loading…" in the middle of the picture, `--text-muted` on `--bg` (7.72:1), 1px 6px padding, `--radius`; no spinner. Forced colours: track `Canvas`, fill `CanvasText` |
+| Video hover preview | The frame under the pointer replaces the poster inside the tile's picture area (same `contain` fit on `--bg`), under the play marker, duration badge, rating and check. Position line: 3px track along the top edge, `rgb(14 14 15 / 0.6)`, filled from the left to the pointer in `--text` (2px inside the edge on selected and marked tiles, clear of the ring); no knob, no time label, no animation. Only when a preview takes longer than 0.4 s: "Loading…" in the middle of the picture, `--text-muted` on `--bg` (7.72:1), 1px 6px padding, `--radius`; no spinner. Forced colours: track `Canvas`, fill `CanvasText` |
 | Raw without codec | Broken-image tile with "Needs Raw Image Extension" and the Store button, as for HEIF |
 | Online-only photo | Neutral tile with a cloud (16 px set, 24 px here) and "Only online" in muted text; not an error, no button |
 
@@ -193,7 +196,7 @@ remove button (`--surface`, top right) shows on hover and keyboard focus.
 | Split button | Icon button (two columns) after the sidebar toggle, `aria-pressed` |
 | Panes | side by side under the quick folders; the left one `--split` of the width (20–80 %), an 8px `--surface` divider between them (hover and drag `--surface-2`, `col-resize`, focusable separator) |
 | Pane header | 28px, folder name ellipsised; other pane `--surface` with `--text-muted`, active pane `--surface-2` with `--text` 600. Only while two panes show |
-| Selection in the other pane | the selected tile's 2px ring is `--text-muted` instead of `--accent` (marked tiles keep `--accent`) |
+| Selection in the other pane | the selected tile's ring is `--text-muted` instead of `--accent` (marked tiles keep `--accent`) |
 | Drop on a pane | the whole pane gets the 2px `--accent` inset outline |
 | Contrast themes | the active tab gets a 2px `Highlight` outline; the active pane's header is `Highlight` / `HighlightText`, the divider `ButtonText` |
 

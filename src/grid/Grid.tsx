@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref } from "react";
-import { anchoredScrollTop, columnsFor, contentHeight, GAP, restoreOffset, rowsPerPage, tileSize, zoomAnchor, type Geometry } from "../app/layout";
+import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref } from "react";
+import { anchoredScrollTop, columnsFor, contentHeight, GAP, HEADING, resizedOffset, restoreOffset, rowCells, rowOf, rowsPerPage, rowTop, rowTotal, sectionRows, tileSize, tilesTop, zoomAnchor, type Geometry } from "../app/layout";
 import { fileKeyAction, type FileAction } from "../app/fileKeys";
 import { norm } from "../app/paths";
 import { DRAG_THRESHOLD_PX } from "../fileops/dragTargets";
@@ -9,6 +9,7 @@ import { wantsSharpThumb } from "../lib/mediaUrl";
 import { followIndex, moveSelection, NAV_KEYS, type NavKey } from "../lib/gridNav";
 import type { Entry, FolderEntry, ViewState } from "../lib/types";
 import { bandCells, bandRect, edgeScroll, type Point } from "./band";
+import type { Section } from "./dateSections";
 import { infoStore } from "./infoStore";
 import type { BandBase } from "./useMarks";
 import { clickAction, type Marks } from "./marks";
@@ -21,6 +22,8 @@ export interface GridProps {
   /** False: the grid does not take the keyboard when it first shows (the other pane of two). */
   autoFocus?: boolean;
   items: { folders: FolderEntry[]; files: Entry[] };
+  /** Date headings between the files (see dateSections.ts); none: one unbroken grid. */
+  sections?: readonly Section[];
   viewState: ViewState;
   onOpenFile(index: number): void;
   onOpenFolder(path: string): void;
@@ -78,9 +81,8 @@ export interface GridHandle {
   reveal(path: string): void;
 }
 
-export default function Grid({ viewId, autoFocus, items, viewState, onOpenFile, onOpenFolder, onSelect, onScroll, onMessage, markMode, marks, edited, onMark, onMarkAll, onMarkRange, onToggleMarkMode, onExitMarkMode, onFileAction, onContextMenu, onBlankContextMenu, onTilePress, renamingPath, onRename, onRenameCancel, showNames, handleRef, band }: GridProps) {
+export default function Grid({ viewId, autoFocus, items, sections, viewState, onOpenFile, onOpenFolder, onSelect, onScroll, onMessage, markMode, marks, edited, onMark, onMarkAll, onMarkRange, onToggleMarkMode, onExitMarkMode, onFileAction, onContextMenu, onBlankContextMenu, onTilePress, renamingPath, onRename, onRenameCancel, showNames, handleRef, band }: GridProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const innerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
 
   const tile = tileSize(viewState.thumbSize);
@@ -101,7 +103,13 @@ export default function Grid({ viewId, autoFocus, items, viewState, onOpenFile, 
     return m;
   }, [cells]);
   const folderCount = items.folders.length;
-  const rowCount = Math.ceil(cells.length / columns);
+  // Folders come first, above the first heading.
+  const rows = useMemo(
+    () => (sections && sections.length > 0 ? sectionRows(cells.length, sections.map((s) => s.start + folderCount), tile, columns) : undefined),
+    [sections, cells.length, folderCount, tile, columns],
+  );
+  const shape = useMemo<Geometry>(() => ({ tile, columns, rows }), [tile, columns, rows]);
+  const rowCount = rowTotal(cells.length, shape);
 
   const selectedIndex = viewState.selectedPath ? (indexOf.get(norm(viewState.selectedPath)) ?? -1) : -1;
 
@@ -136,23 +144,23 @@ export default function Grid({ viewId, autoFocus, items, viewState, onOpenFile, 
   const virtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
+    estimateSize: (i) => (rows && rows.headings[i] >= 0 ? HEADING + rowHeight : rowHeight),
     overscan: Math.max(2, Math.ceil(size.height / rowHeight)), // about one screen of rows each side
     paddingStart: GAP,
     paddingEnd: GAP,
     initialOffset: viewState.scrollOffset,
   });
 
-  const revealRef = useRef({ indexOf, columns, virtualizer });
-  revealRef.current = { indexOf, columns, virtualizer };
+  const revealRef = useRef({ indexOf, shape, virtualizer });
+  revealRef.current = { indexOf, shape, virtualizer };
   useImperativeHandle(
     handleRef,
     () => ({
       focus: () => scrollRef.current?.focus({ preventScroll: true }),
       reveal: (path: string) => {
-        const { indexOf: map, columns: cols, virtualizer: v } = revealRef.current;
+        const { indexOf: map, shape: g, virtualizer: v } = revealRef.current;
         const i = map.get(norm(path));
-        if (i !== undefined) v.scrollToIndex(Math.floor(i / cols), { align: "auto" });
+        if (i !== undefined) v.scrollToIndex(rowOf(i, g), { align: "auto" });
       },
     }),
     [],
@@ -161,30 +169,52 @@ export default function Grid({ viewId, autoFocus, items, viewState, onOpenFile, 
   /** The saved scroll offset and selection were applied (after the first real layout). */
   const restored = useRef(false);
 
-  // --- keep the same files in view when the tile size or the column count changes ---
+  // --- keep the same files in view when the tile size, the column count, the headings or the height change ---
+  // Leaving the viewer changes the height just after the grid is back: the tab strip returns, and
+  // the window leaves fullscreen or the small player. The file just open must stay on screen.
   const pointer = useRef<{ x: number; y: number } | null>(null);
-  const geometry = useRef<Geometry & { scrollTop: number }>({ tile, columns, scrollTop: viewState.scrollOffset });
+  const geometry = useRef<Geometry & { scrollTop: number; height: number }>({ ...shape, scrollTop: viewState.scrollOffset, height: size.height });
+  /** The list as it was last drawn: how many cells, and which one was selected. */
+  const drawn = useRef({ count: cells.length, selected: selectedIndex });
   const selectedRef = useRef(selectedIndex);
   selectedRef.current = selectedIndex;
   useLayoutEffect(() => {
     const el = scrollRef.current;
     const prev = geometry.current;
-    const next = { tile, columns };
-    if (!el || (prev.tile === tile && prev.columns === columns)) {
-      virtualizer.measure();
+    const selected = selectedRef.current;
+    virtualizer.measure();
+    if (!el) return;
+    const resized = prev.tile !== tile || prev.columns !== columns;
+    if (!resized && prev.rows === rows) {
+      if (restored.current && prev.height !== size.height) {
+        if (selected >= 0) {
+          const top = resizedOffset(prev.scrollTop, prev.height, size.height, rowTop(selected, shape), tile);
+          if (top !== prev.scrollTop) el.scrollTop = top;
+        }
+        geometry.current = { ...shape, scrollTop: el.scrollTop, height: size.height };
+      }
       return;
     }
-    const anchor = restored.current ? zoomAnchor(prev.scrollTop, el.clientHeight, prev, cells.length, selectedRef.current, pointer.current) : null;
-    virtualizer.measure();
-    if (anchor) {
-      // Grow the content first, or the browser clamps the new offset to the old height.
-      if (innerRef.current) innerRef.current.style.height = `${contentHeight(cells.length, next)}px`;
-      el.scrollTop = anchoredScrollTop(anchor, next);
+    // The pointer is what a zoom keeps still; a resized window or new headings keep the selected file.
+    const at = prev.tile === tile ? null : pointer.current;
+    const was = drawn.current;
+    let anchor = restored.current ? zoomAnchor(prev.scrollTop, prev.height, prev, was.count, was.selected, at) : null;
+    const onSelected = at === null && selected >= 0 && anchor?.index === was.selected;
+    // The headings alone moved (dates arrived, files came or went): only a selection on screen is held.
+    if (!resized && !!prev.rows === !!rows && !onSelected) anchor = null;
+    if (anchor && cells.length > 0) {
+      // The selected file may sit at another index in the new order.
+      const index = onSelected ? selected : Math.min(anchor.index, cells.length - 1);
+      const top = anchoredScrollTop({ ...anchor, index }, shape);
+      el.scrollTop = onSelected ? restoreOffset(top, size.height, rowTop(selected, shape), tile) : top;
     }
-    geometry.current = { ...next, scrollTop: el.scrollTop };
+    geometry.current = { ...shape, scrollTop: el.scrollTop, height: size.height };
     // Only the geometry decides; the list and selection are read as they are now.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tile, columns, virtualizer]);
+  }, [shape, size.height, virtualizer]);
+  useLayoutEffect(() => {
+    drawn.current = { count: cells.length, selected: selectedIndex };
+  }, [cells.length, selectedIndex]);
 
   // --- restore scroll offset and selection once, after the first real layout ---
   useLayoutEffect(() => {
@@ -194,11 +224,11 @@ export default function Grid({ viewId, autoFocus, items, viewState, onOpenFile, 
     // Computed from the saved offset, not from virtualizer state (which lags until the scroll event).
     el.scrollTop =
       selectedIndex >= 0
-        ? restoreOffset(viewState.scrollOffset, size.height, GAP + Math.floor(selectedIndex / columns) * rowHeight, tile)
+        ? restoreOffset(viewState.scrollOffset, size.height, rowTop(selectedIndex, shape), tile)
         : viewState.scrollOffset;
-    geometry.current = { tile, columns, scrollTop: el.scrollTop };
+    geometry.current = { ...shape, scrollTop: el.scrollTop, height: size.height };
     if (autoFocus !== false) el.focus({ preventScroll: true });
-  }, [size.width, size.height, viewState.scrollOffset, selectedIndex, columns, rowHeight, tile]);
+  }, [size.width, size.height, viewState.scrollOffset, selectedIndex, shape, tile]);
 
   // --- report the scroll offset when scrolling pauses (and on unmount) ---
   const lastOffset = useRef(viewState.scrollOffset);
@@ -230,10 +260,10 @@ export default function Grid({ viewId, autoFocus, items, viewState, onOpenFile, 
   const thumbClears = useSyncExternalStore(thumbStore.subscribe, thumbStore.clears);
   const firstRow = range ? Math.max(0, range.startIndex - margin) : 0;
   const lastRow = range ? Math.min(rowCount - 1, range.endIndex + margin) : -1;
-  const wantedFrom = firstRow * columns;
-  const wantedTo = Math.min(cells.length - 1, (lastRow + 1) * columns - 1);
-  const visibleFrom = range ? range.startIndex * columns : 0;
-  const visibleTo = range ? Math.min(cells.length - 1, (range.endIndex + 1) * columns - 1) : -1;
+  const wantedFrom = rowCells(firstRow, shape, cells.length)[0];
+  const wantedTo = lastRow < 0 ? -1 : rowCells(lastRow, shape, cells.length)[1] - 1;
+  const visibleFrom = range ? rowCells(range.startIndex, shape, cells.length)[0] : 0;
+  const visibleTo = range ? rowCells(range.endIndex, shape, cells.length)[1] - 1 : -1;
   const onMessageRef = useRef(onMessage);
   onMessageRef.current = onMessage;
   const request = useRef({ cells, wantedFrom, wantedTo, visibleFrom, visibleTo, viewId });
@@ -290,8 +320,8 @@ export default function Grid({ viewId, autoFocus, items, viewState, onOpenFile, 
   // --- a tile being renamed (a new folder may appear outside the view) is scrolled into view ---
   const renamingIndex = renamingPath === null ? -1 : cells.findIndex((c) => c.entry.path === renamingPath);
   useEffect(() => {
-    if (renamingIndex >= 0) virtualizer.scrollToIndex(Math.floor(renamingIndex / columns), { align: "auto" });
-  }, [renamingIndex, columns, virtualizer]);
+    if (renamingIndex >= 0) virtualizer.scrollToIndex(rowOf(renamingIndex, shape), { align: "auto" });
+  }, [renamingIndex, shape, virtualizer]);
 
   // --- actions (stable so memoized tiles do not re-render) ---
   const cellsRef = useRef(cells);
@@ -367,8 +397,8 @@ export default function Grid({ viewId, autoFocus, items, viewState, onOpenFile, 
   /** A press on a tile became a band: the click its release gives must not open or mark a tile. */
   const bandClick = useRef(false);
   const bandEl = useRef<HTMLDivElement>(null);
-  const bandGeometry = useRef<Geometry>({ tile, columns });
-  bandGeometry.current = { tile, columns };
+  const bandGeometry = useRef<Geometry>(shape);
+  bandGeometry.current = shape;
   const [banding, setBanding] = useState(false);
   const contentPoint = (client: Point): Point => {
     const el = scrollRef.current!;
@@ -502,9 +532,9 @@ export default function Grid({ viewId, autoFocus, items, viewState, onOpenFile, 
     if (ctrl || e.altKey) return;
     if (NAV_KEYS.has(e.key)) {
       e.preventDefault();
-      const next = moveSelection(selectedIndex, e.key as NavKey, columns, cells.length, rowsPerPage(size.height, tile));
+      const next = moveSelection(selectedIndex, e.key as NavKey, columns, cells.length, rowsPerPage(size.height, tile), rows?.starts);
       if (next < 0) return;
-      virtualizer.scrollToIndex(Math.floor(next / columns), { align: "auto" });
+      virtualizer.scrollToIndex(rowOf(next, shape), { align: "auto" });
       // Shift + arrows (Home, End, Page keys) mark the range of files, as in Explorer.
       const from = cells[selectedIndex];
       const to = cells[next];
@@ -529,11 +559,11 @@ export default function Grid({ viewId, autoFocus, items, viewState, onOpenFile, 
     }
   };
 
-  const rows = virtualizer.getVirtualItems();
+  const drawnRows = virtualizer.getVirtualItems();
   // Large tiles on a high-DPI screen: images load a sharp thumbnail as well.
   const sharp = wantsSharpThumb(tile, window.devicePixelRatio);
   const activeId =
-    selectedIndex >= 0 && rows.some((r) => r.index === Math.floor(selectedIndex / columns))
+    selectedIndex >= 0 && drawnRows.some((r) => r.index === rowOf(selectedIndex, shape))
       ? `tile-${selectedIndex}`
       : undefined;
 
@@ -576,41 +606,49 @@ export default function Grid({ viewId, autoFocus, items, viewState, onOpenFile, 
       {cells.length === 0 ? (
         <p className="grid-empty">Nothing to show here.</p>
       ) : (
-        <div ref={innerRef} className="grid-inner" style={{ height: virtualizer.getTotalSize() }}>
+        <div className="grid-inner" style={{ height: contentHeight(cells.length, shape) }}>
           {banding && <div ref={bandEl} className="grid-band" aria-hidden="true" />}
-          {rows.map((row) => {
-            const start = row.index * columns;
+          {drawnRows.map((row) => {
+            const [start, end] = rowCells(row.index, shape, cells.length);
+            const top = tilesTop(row.index, shape);
+            const heading = rows ? rows.headings[row.index] : -1;
             return (
-              <div
-                key={row.key}
-                className="grid-row"
-                style={{
-                  transform: `translateY(${row.start}px)`,
-                  height: tile,
-                  gridTemplateColumns: `repeat(${columns}, ${tile}px)`,
-                }}
-              >
-                {cells.slice(start, start + columns).map((item, k) => (
-                  <Tile
-                    key={item.entry.path}
-                    id={`tile-${start + k}`}
-                    index={start + k}
-                    entry={item.entry}
-                    isFolder={item.type === "folder"}
-                    selected={start + k === selectedIndex}
-                    marked={marks.set.has(item.entry.path)}
-                    edited={edited.has(item.entry.path)}
-                    onActivate={activate}
-                    onContext={context}
-                    onPress={press}
-                    renaming={renamingPath !== null && item.entry.path === renamingPath}
-                    onRename={onRename}
-                    onRenameCancel={onRenameCancel}
-                    onMessage={onMessage}
-                    sharp={sharp}
-                  />
-                ))}
-              </div>
+              <Fragment key={row.key}>
+                {heading >= 0 && sections && (
+                  <div className="grid-heading" role="presentation" style={{ transform: `translateY(${top - HEADING}px)`, height: HEADING }}>
+                    {sections[heading].label}
+                  </div>
+                )}
+                <div
+                  className="grid-row"
+                  style={{
+                    transform: `translateY(${top}px)`,
+                    height: tile,
+                    gridTemplateColumns: `repeat(${columns}, ${tile}px)`,
+                  }}
+                >
+                  {cells.slice(start, end).map((item, k) => (
+                    <Tile
+                      key={item.entry.path}
+                      id={`tile-${start + k}`}
+                      index={start + k}
+                      entry={item.entry}
+                      isFolder={item.type === "folder"}
+                      selected={start + k === selectedIndex}
+                      marked={marks.set.has(item.entry.path)}
+                      edited={edited.has(item.entry.path)}
+                      onActivate={activate}
+                      onContext={context}
+                      onPress={press}
+                      renaming={renamingPath !== null && item.entry.path === renamingPath}
+                      onRename={onRename}
+                      onRenameCancel={onRenameCancel}
+                      onMessage={onMessage}
+                      sharp={sharp}
+                    />
+                  ))}
+                </div>
+              </Fragment>
             );
           })}
         </div>

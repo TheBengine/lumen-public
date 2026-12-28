@@ -12,6 +12,7 @@ import {
   onFolderChanged,
   onWatchFailed,
   openFolder,
+  saveFolderSort,
   saveViewState,
   searchLibrary,
   suspendView,
@@ -240,13 +241,21 @@ export function usePane({ view, live, initialFolder, autoOpen, onGrid, notify, s
       const cur = viewStateRef.current;
       if (!cur) return;
       const next = { ...cur, ...patch };
+      // The sort is the user's choice for this folder: saved on its own, so a view saved for
+      // another reason (another tab on the folder) or forgotten does not lose it.
+      if ((next.sort !== cur.sort || next.sortDesc !== cur.sortDesc) && !isSearchPath(next.folder)) {
+        saveFolderSort(next.folder, next.sort, next.sortDesc).catch((e) => {
+          console.error("save_folder_sort failed", e);
+          showMessage(errorText(e, "remember the sort order"), true);
+        });
+      }
       viewStateRef.current = next;
       setViewStateRaw(next);
       pendingSave.current = next;
       window.clearTimeout(saveTimer.current);
       saveTimer.current = window.setTimeout(() => void flushViewState(), SAVE_DEBOUNCE_MS);
     },
-    [flushViewState],
+    [flushViewState, showMessage],
   );
 
   // --- file metadata (ratings, rejects, tags) ---

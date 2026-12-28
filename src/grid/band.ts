@@ -1,6 +1,6 @@
 // Rubber-band marking in the grid: which cells a dragged rectangle touches (geometry only, no
 // DOM queries) and the marks that gives (pure; tested).
-import { GAP, type Geometry } from "../app/layout";
+import { GAP, rowAt, rowCells, rowTotal, tilesTop, type Geometry } from "../app/layout";
 import type { Marks } from "./marks";
 
 export interface Point {
@@ -20,21 +20,20 @@ export function bandRect(a: Point, b: Point) {
 export function bandCells(a: Point, b: Point, g: Geometry, count: number): number[] {
   const r = bandRect(a, b);
   const step = g.tile + GAP;
-  const rows = Math.ceil(count / Math.max(1, g.columns));
-  const firstRow = Math.max(0, Math.floor((r.top - GAP) / step));
-  const lastRow = Math.min(rows - 1, Math.floor((r.bottom - GAP) / step));
+  const firstRow = rowAt(r.top, g);
+  const lastRow = Math.min(rowTotal(count, g) - 1, rowAt(r.bottom, g));
   const firstCol = Math.max(0, Math.floor((r.left - GAP) / step));
   const lastCol = Math.min(g.columns - 1, Math.floor((r.right - GAP) / step));
   const out: number[] = [];
   for (let row = firstRow; row <= lastRow; row++) {
-    const top = GAP + row * step;
+    const top = tilesTop(row, g);
+    const [first, end] = rowCells(row, g, count);
     // In the gap below a row, or above the next one: that row is not touched.
     if (top > r.bottom || top + g.tile < r.top) continue;
     for (let col = firstCol; col <= lastCol; col++) {
       const left = GAP + col * step;
       if (left > r.right || left + g.tile < r.left) continue;
-      const i = row * g.columns + col;
-      if (i < count) out.push(i);
+      if (first + col < end) out.push(first + col);
     }
   }
   return out;

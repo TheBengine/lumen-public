@@ -268,10 +268,24 @@ select {
 .grid-row {
   position: absolute;
   top: 0;
-  left: var(--gap);
+  left: var(--grid-gap);
   display: grid;
-  gap: var(--gap);
+  gap: var(--grid-gap);
   contain: layout paint;
+}
+/* A date over the files it holds (Split by date). */
+.grid-heading {
+  position: absolute;
+  top: 0;
+  left: var(--grid-gap);
+  right: var(--grid-gap);
+  display: flex;
+  align-items: flex-end;
+  padding: 0 0 8px 2px;
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
 }
 .grid-empty {
   margin: 0;
@@ -280,6 +294,8 @@ select {
 }
 .tile {
   position: relative;
+  /* Its own layer: the ring below stays above this tile's picture and under everything else. */
+  isolation: isolate;
   min-width: 0;
   height: 100%;
   border-radius: var(--radius);
@@ -288,13 +304,18 @@ select {
   cursor: default;
   user-select: none;
 }
-.tile.selected {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.tile.marked {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+/* The ring of the selected (last opened) and marked tiles. Drawn over the picture: an outline on the
+   tile itself ends up behind it and cannot be seen. */
+.tile.selected::after,
+.tile.marked::after,
+.tile.drop-over::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 2px solid var(--accent);
+  border-radius: inherit;
+  pointer-events: none;
 }
 .tile-check {
   position: absolute;
@@ -919,24 +940,47 @@ select {
   width: 32px;
   height: 32px;
 }
-.folder-mosaic img {
-  object-fit: cover;
+/* A folder is drawn as one: a back with a tab, a front that carries the name, and a small picture of
+   what is in it. Nothing in the grid but a folder has this shape. */
+.tile.folder {
+  background: none;
 }
-/* A folder with a preview still reads as a folder. */
-.folder-mark {
+.folder-art::before {
+  content: "";
   position: absolute;
-  top: 6px;
-  left: 6px;
+  top: 0;
+  left: 0;
+  width: 44%;
+  height: 24%;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--folder-back);
+}
+.folder-front {
+  position: absolute;
+  inset: 9% 0 0;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius);
-  background: var(--bg);
-  color: var(--text);
+  /* Under the picture: the name's line. */
+  padding: 8% 8% calc(1.4em + 12px);
+  border-top: 3px solid var(--folder-back);
+  border-radius: 0 var(--radius) var(--radius) var(--radius);
+  background: var(--folder-front);
+  color: var(--text-muted);
 }
-.tile.folder .tile-icon {
-  color: var(--text);
+.folder-front img {
+  width: auto;
+  height: 100%;
+  min-height: 0;
+  aspect-ratio: 1;
+  border-radius: 3px;
+}
+.folder-front .icon-svg {
+  width: 32px;
+  height: 32px;
+}
+.tile.folder .tile-name {
+  background: none;
+  text-align: center;
 }
 .tile-name {
   position: absolute;
@@ -1092,7 +1136,8 @@ select {
   opacity: 0.45;
 }
 /* Cut (waiting for a paste): the picture or icon fades as in Explorer; names, badges and notes keep their contrast. */
-.tile.cut .tile-art > :is(img, svg, .folder-mark) {
+.tile.cut .tile-art > :is(img, svg),
+.tile.cut .folder-front > :is(img, svg) {
   opacity: 0.35;
 }
 .tile-broken .icon-svg {

@@ -485,8 +485,11 @@
     background: Highlight;
     color: HighlightText;
   }
-  .tile.selected,
-  .tile.marked,
+  .tile.selected::after,
+  .tile.marked::after,
+  .tile.drop-over::after {
+    border-color: Highlight;
+  }
   .film-item.current,
   .compare-pane.active {
     outline: 2px solid Highlight;
@@ -496,6 +499,14 @@
   .tile.marked .tile-art {
     outline: 2px solid HighlightText;
     outline-offset: -5px;
+  }
+  /* The folder's shape is drawn with fills, which a contrast theme removes. */
+  .folder-front {
+    border: 1px solid CanvasText;
+  }
+  .folder-art::before {
+    background: CanvasText;
+    forced-color-adjust: none;
   }
   .icon-svg,
   .btn svg {
@@ -507,8 +518,7 @@
   .viewer video,
   .compare-pane img,
   .film-thumb,
-  .continue-art,
-  .folder-mosaic img {
+  .continue-art {
     forced-color-adjust: none;
   }
 }

@@ -190,8 +190,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.panes.split > .pane:not(.active) .tile.selected:not(.marked) {
-  outline-color: var(--text-muted);
+.panes.split > .pane:not(.active) .tile.selected:not(.marked)::after {
+  border-color: var(--text-muted);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -41,6 +41,19 @@ describe("moveSelection", () => {
     expect(moveSelection(4, "PageUp", 5, 40, 3)).toBe(0);
     expect(moveSelection(4, "PageDown", 5, 40, 0)).toBe(9);
   });
+  it("keeps the column between rows of different lengths (date headings)", () => {
+    // Rows of 5 columns: 0-1, 2-6, 7-8, 9-11.
+    const starts = [0, 2, 7, 9];
+    const move = (i: number, key: "ArrowUp" | "ArrowDown" | "PageUp" | "PageDown", page = 1) => moveSelection(i, key, 5, 12, page, starts);
+    expect(move(1, "ArrowDown")).toBe(3);
+    expect(move(6, "ArrowDown")).toBe(8); // the row below is shorter: its last file
+    expect(move(8, "ArrowDown")).toBe(10);
+    expect(move(10, "ArrowDown")).toBe(11);
+    expect(move(5, "ArrowUp")).toBe(1);
+    expect(move(1, "ArrowUp")).toBe(0);
+    expect(move(1, "PageDown", 2)).toBe(8);
+    expect(move(11, "PageUp", 3)).toBe(1);
+  });
   it("empty grid gives -1", () => expect(moveSelection(0, "ArrowDown", 5, 0)).toBe(-1));
   it("no selection (-1) starts at the first item", () => {
     expect(moveSelection(-1, "ArrowRight", 5, 12)).toBe(0);

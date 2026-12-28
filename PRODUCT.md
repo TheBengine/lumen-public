@@ -465,7 +465,10 @@ Fast Windows desktop media viewer with image editing and batch tools.
   (`src/app/shortcuts.ts`, kept in step with the key handlers).
 - Folder tiles show a mosaic of the folder's first 1–4 photos/videos by name (made in Rust by the
   thumbnail queue, reusing cached thumbnails; cached by folder path and change time). Folders
-  without pictures keep the folder icon; a small folder mark stays on the mosaic.
+  without pictures keep the folder icon. The tile is drawn as a folder with the mosaic small inside
+  it, so it is not mistaken for a photo or video.
+- Leaving the viewer shows the file last open in it: the grid keeps its tile on screen (also when
+  the window leaves fullscreen or the small player) with a ring around it, no check mark.
 - `I` in the viewer opens a photo info panel (remembered open/closed): date taken, size and
   megapixels, file size, camera, lens, aperture/shutter/ISO, focal length (and full-frame
   equivalent), flash, GPS with "Show on map" (OpenStreetMap), software. Read from EXIF in Rust.
@@ -823,7 +826,8 @@ Fast Windows desktop media viewer with image editing and batch tools.
   The row leaves at once, an older folder takes the free place, and the focus goes to the row
   that takes its place. Matched ignoring case (`ulower`). The taskbar jump list is rebuilt
   without it. A folder that is opened again is recent again. A folder that is no longer recent
-  loses its saved view (sorting, filters) at the next start, unless it was opened again first.
+  loses its saved view (filters, tile size, place) at the next start, unless it was opened again
+  first; what it is sorted by stays (see "Sort per folder").
 - Clear recent folders (Settings > Places): asks first in its row ("Clear every recent folder?",
   focus on Cancel, Esc takes the question back), then empties the list everywhere: sidebar, start
   screen, command palette and jump list. The open folder is cleared too, so when nothing is
@@ -836,7 +840,19 @@ Fast Windows desktop media viewer with image editing and batch tools.
 - Media info in Rust (migration 005): picture size, date taken (EXIF), duration (Windows
   property store), read once per file version; duration badges for video and sound, tooltips
   with size, dates and dimensions. Sort "Date taken": EXIF date, else the modified time as local
-  wall clock. Grouping by day or month is not built yet.
+  wall clock.
+- Sort per folder (table `folder_sort`, migration 014): what the user chose to sort a folder by is
+  kept on its own, with nothing else about the folder. It used to sit in the saved view, which goes
+  when the folder leaves the recent list, and a second tab on the folder could save its old sort
+  over it. Written only when the user changes the sort; follows a folder renamed or moved in Lumen;
+  not removed by Clear recent folders. A folder never sorted by hand is in name order.
+- Split by date (⋯, right-click on empty space, Ctrl+K; `grid.dates`, off by default): Off, By day
+  or By month, one choice for all folders. A folder sorted by date modified or taken then gets a
+  heading over each day or month (today, yesterday, else the date, in Windows' language); folders stay on top without
+  one, and folders in another order look as before. Turned on in a folder that is not sorted by a
+  date, it sorts that one by date taken, newest first. The order of the files never changes, so the
+  viewer, marking and ranges are untouched. Rows with headings are laid out in `sectionRows`
+  (src/app/layout.ts); everything that asks where a file is (`rowTop`, `rowOf`) goes through there.
 - Tag filter beside the rating filter: the open folder's tags with counts (Rust), remembered per
   folder (migration 007), hidden when the folder has no tags; listed again after Lumen adds or
   removes a tag, so it appears with the folder's first tag.
@@ -1067,7 +1083,7 @@ Fast Windows desktop media viewer with image editing and batch tools.
 - The divider can be dragged, or focused and moved with Left / Right (2 % a press); a double-click
   or Home makes equal halves. The left pane keeps between 20 % and 80 %. The share, the split and
   both folders are remembered per tab and come back at the next start.
-- Two panes need a window at least 960 px wide (`SPLIT_MIN_WIDTH`): with the sidebar open each
+- Two panes need a window at least 970 px wide (`SPLIT_MIN_WIDTH`): with the sidebar open each
   pane then still shows two columns of default-size tiles. A window of about 1,040 px (a portrait
   monitor) can split. Narrower, the button is disabled ("the window is too narrow") and a tab that
   is split shows its active pane alone; it shows both again when the window is widened.

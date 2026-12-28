@@ -299,6 +299,7 @@ pub fn run() {
             commands::recent_folders,
             commands::get_view_state,
             commands::save_view_state,
+            commands::save_folder_sort,
             commands::take_launch_target,
             commands::cache_status,
             commands::startup_state,

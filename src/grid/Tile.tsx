@@ -203,35 +203,33 @@ function ShellArt({
 }
 
 /**
- * A folder: a mosaic of its first pictures (made by the backend) with a small folder mark, or the
- * plain folder icon while it is being made or when the folder has no pictures.
+ * A folder: drawn as a folder (a back with a tab, and a front that carries the name) with a small
+ * picture of what is in it, so it never looks like a photo or video tile. The picture is a mosaic
+ * of its first pictures (made by the backend); without one the plain folder icon stands there.
  */
 function FolderArt({ entry }: { entry: FolderEntry }) {
   const { ready } = useThumbState(entry);
   const [failed, setFailed] = useState(0);
-  if (ready === 0 || failed === ready) {
-    return (
-      <div className="tile-art tile-icon">
-        <FolderIcon />
-      </div>
-    );
-  }
+  const picture = ready > 0 && failed !== ready;
   return (
-    <div className="tile-art folder-mosaic">
-      <img
-        src={urlOf(entry)}
-        alt=""
-        loading="lazy"
-        decoding="async"
-        draggable={false}
-        onError={() => {
-          console.error("folder preview failed to load", entry.path);
-          setFailed(ready);
-        }}
-      />
-      <span className="folder-mark" aria-hidden="true">
-        <FolderIcon />
-      </span>
+    <div className="tile-art folder-art">
+      <div className="folder-front">
+        {picture ? (
+          <img
+            src={urlOf(entry)}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            onError={() => {
+              console.error("folder preview failed to load", entry.path);
+              setFailed(ready);
+            }}
+          />
+        ) : (
+          <FolderIcon />
+        )}
+      </div>
     </div>
   );
 }

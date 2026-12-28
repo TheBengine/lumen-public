@@ -7,6 +7,7 @@ import type {
   AutoAdjust,
   CacheStatus,
   ConflictPolicy,
+  DateSplit,
   EditInfo,
   EditInfoResult,
   EditSettings,
@@ -26,6 +27,7 @@ import type {
   RenamePreview,
   SearchQuery,
   SearchResult,
+  SortKey,
   TagCount,
   MediaInfo,
   ThumbBatch,
@@ -56,6 +58,8 @@ export interface GridPrefs {
   places: boolean;
   /** "Photos on map" is offered. Turning it off also deletes the kept map pictures. */
   map: boolean;
+  /** Folders sorted by a date are split by day or month. */
+  dates: DateSplit;
 }
 export const getGridPrefs = () => invoke<GridPrefs>("get_grid_prefs");
 export const setGridPrefs = (prefs: GridPrefs) => invoke<null>("set_grid_prefs", { prefs });
@@ -100,6 +104,8 @@ export const lastFolder = () => invoke<string | null>("last_folder");
 export const recentFolders = () => invoke<string[]>("recent_folders");
 export const getViewState = (folder: string) => invoke<ViewState | null>("get_view_state", { folder });
 export const saveViewState = (state: ViewState) => invoke<null>("save_view_state", { state });
+/** Remembers what the user chose to sort `folder` by (kept when the rest of its view is forgotten). */
+export const saveFolderSort = (folder: string, sort: SortKey, sortDesc: boolean) => invoke<null>("save_folder_sort", { folder, sort, sortDesc });
 export const takeLaunchTarget = () => invoke<LaunchTarget | null>("take_launch_target");
 export const cacheStatus = () => invoke<CacheStatus>("cache_status");
 

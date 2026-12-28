@@ -36,6 +36,10 @@ vi.mock("../lib/api", () => ({
   },
   getViewState: () => Promise.resolve(null),
   saveViewState: () => Promise.resolve(null),
+  saveFolderSort: (folder: string, sort: string, desc: boolean) => {
+    calls.push(`sort ${folder} ${sort} ${desc}`);
+    return Promise.resolve(null);
+  },
   getMeta: () => Promise.resolve({}),
   getEdits: () => Promise.resolve({ records: {}, reset: [] }),
   folderTags: () => Promise.resolve([]),
@@ -252,5 +256,20 @@ describe("a folder pane", () => {
     // The other pane closes: its thumbnails go.
     await render([{ view: "t1l", live: true, folder: A }]);
     expect(thumbStore.peek(`${Bf}\\x.jpg`)).toBeUndefined();
+  });
+});
+
+describe("what a folder is sorted by", () => {
+  it("is saved when the user changes it, and only then", async () => {
+    listings.set(A, ["1.jpg"]);
+    root = createRoot(dom.container as unknown as HTMLElement);
+    await render([{ view: "t1l", live: true, folder: A }]);
+    calls.length = 0;
+    await act(async () => panes.t1l.setViewState({ ...panes.t1l.viewState!, thumbSize: 200 }));
+    await act(async () => panes.t1l.onSelectPath(`${A}\\1.jpg`));
+    expect(calls).toEqual([]);
+    await act(async () => panes.t1l.setViewState({ sort: "size" }));
+    await act(async () => panes.t1l.setViewState({ sortDesc: true }));
+    expect(calls).toEqual([`sort ${A} size false`, `sort ${A} size true`]);
   });
 });

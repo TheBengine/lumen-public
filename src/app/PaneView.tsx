@@ -1,8 +1,10 @@
-import type { PointerEvent as ReactPointerEvent } from "react";
+import { useMemo, type PointerEvent as ReactPointerEvent } from "react";
+import { dateSections } from "../grid/dateSections";
 import Grid from "../grid/Grid";
 import MarkBar from "../grid/MarkBar";
 import { markedText } from "../grid/status";
 import { realFolder } from "../library/searchView";
+import type { DateSplit } from "../lib/types";
 import type { FileAction } from "./fileKeys";
 import { baseName } from "./shellRules";
 import type { Pane } from "./usePane";
@@ -29,6 +31,8 @@ interface Props {
   onRename(path: string, newName: string): Promise<string | null>;
   onRenameCancel(): void;
   showNames: boolean;
+  /** Date headings in a folder sorted by a date. */
+  splitDates: DateSplit;
   /** Edit the marked images. */
   onEditMarked(): void;
 }
@@ -45,7 +49,14 @@ function folderTileAt(target: EventTarget | null): string | null {
  */
 export default function PaneView(p: Props) {
   const { pane } = p;
-  const { listing, viewState, items, markControls } = pane;
+  const { listing, viewState, items, markControls, taken } = pane;
+  const sort = viewState?.sort ?? "name";
+  const sections = useMemo(
+    () => dateSections(items.files, sort, p.splitDates, taken.get),
+    // The dates themselves are read through `taken.get`; `version` says when there are new ones.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [items.files, sort, p.splitDates, taken.version],
+  );
   if (!listing || !viewState) {
     // The other pane of a split whose folder is still being listed (or could not be).
     return <section className="pane" data-side={p.side} aria-busy="true" />;
@@ -100,6 +111,7 @@ export default function PaneView(p: Props) {
           viewId={pane.view}
           autoFocus={p.active}
           items={items}
+          sections={sections}
           viewState={viewState}
           onOpenFile={p.onOpenFile}
           onOpenFolder={(path) => void pane.openTo(path, "push")}

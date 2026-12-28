@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { GAP } from "../app/layout";
 import { bandCells, bandMarks, edgeScroll } from "./band";
 
-// 100 px tiles, 4 columns: cell (row, col) spans x GAP + col*106 .. +100, y GAP + row*106 .. +100.
+// 100 px tiles, 4 columns: cell (row, col) spans x GAP + col*110 .. +100, y GAP + row*110 .. +100.
 const g = { tile: 100, columns: 4 };
-const at = (col: number, row: number, dx = 50, dy = 50) => ({ x: GAP + col * 106 + dx, y: GAP + row * 106 + dy });
+const at = (col: number, row: number, dx = 50, dy = 50) => ({ x: GAP + col * 110 + dx, y: GAP + row * 110 + dy });
 
 describe("rubber band", () => {
   it("hits the tiles the rectangle overlaps, in list order, either drag direction", () => {

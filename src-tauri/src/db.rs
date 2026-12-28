@@ -92,12 +92,16 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/011_editor_copy_source.sql"),
     include_str!("../migrations/012_fileops_edits_path_index.sql"),
     include_str!("../migrations/013_shell_recent.sql"),
+    include_str!("../migrations/014_grid_folder_sort.sql"),
 ];
 
 /// Recent folders kept by `prune_shell_tables`.
 pub const RECENT_KEEP: usize = 200;
 /// Saved views of folders not opened for this long are dropped.
 pub const VIEW_STATE_MAX_AGE_MS: i64 = 180 * 24 * 60 * 60 * 1000;
+
+/// Tile edge of a folder without a saved view (`DEFAULT_TILE` in src/app/usePane.ts).
+const DEFAULT_TILE: u16 = 170;
 
 /// A stored edit recipe for one file.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -303,8 +307,53 @@ impl Db {
         Ok(())
     }
 
-    /// The saved view of `folder` in any spelling (Windows paths ignore case), this exact one first.
+    /// Remembers what the user chose to sort `folder` by. Only a choice comes here: a view saved
+    /// for another reason (scrolling, a second tab on the folder) never changes it.
+    pub fn save_folder_sort(&self, folder: &str, sort: SortKey, desc: bool) -> Result<(), MediaError> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM folder_sort WHERE ulower(folder) = ulower(?1)", [folder])?;
+        tx.execute(
+            "INSERT INTO folder_sort (folder, sort, sort_desc) VALUES (?1, ?2, ?3)",
+            rusqlite::params![folder, sort_to_str(sort), desc],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn folder_sort(&self, folder: &str) -> Result<Option<(SortKey, bool)>, MediaError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT sort, sort_desc FROM folder_sort WHERE ulower(folder) = ulower(?1) ORDER BY folder = ?1 DESC LIMIT 1",
+        )?;
+        let mut rows = stmt.query([folder])?;
+        match rows.next()? {
+            Some(r) => Ok(Some((sort_from_str(&r.get::<_, String>(0)?)?, r.get(1)?))),
+            None => Ok(None),
+        }
+    }
+
+    /// How `folder` was left, sorted as the user chose for it. A folder whose view is gone (no
+    /// longer recent) but whose sort was chosen gets a fresh view with that sort.
     pub fn view_state(&self, folder: &str) -> Result<Option<ViewState>, MediaError> {
+        let view = self.saved_view(folder)?;
+        let Some((sort, sort_desc)) = self.folder_sort(folder)? else {
+            return Ok(view);
+        };
+        let view = view.unwrap_or_else(|| ViewState {
+            folder: folder.to_string(),
+            scroll_offset: 0.0,
+            selected_path: None,
+            sort,
+            sort_desc,
+            filter: Filter::All,
+            thumb_size: DEFAULT_TILE,
+            rating_filter: RatingFilter::Any,
+            tag_filter: None,
+        });
+        Ok(Some(ViewState { sort, sort_desc, ..view }))
+    }
+
+    /// The `view_state` row of `folder` in any spelling (Windows paths ignore case), this exact one first.
+    fn saved_view(&self, folder: &str) -> Result<Option<ViewState>, MediaError> {
         let mut stmt = self.conn.prepare(
             "SELECT scroll_offset, selected_path, sort, sort_desc, filter, thumb_size, rating_filter, tag_filter
              FROM view_state WHERE ulower(folder) = ulower(?1) ORDER BY folder = ?1 DESC LIMIT 1",
@@ -558,6 +607,46 @@ mod tests {
         assert!(db.view_state("C:/f204").unwrap().is_some());
         assert!(db.view_state("C:/old").unwrap().is_none());
         assert!(db.view_state("C:/never-recent").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_chosen_sort_outlives_the_recent_list_and_other_saves() {
+        let db = Db::open_in_memory().unwrap();
+        let now = 1_000_000_000_000i64;
+        recent_at(&db, "C:/Photos", now);
+        db.save_view_state(&ViewState { thumb_size: 300, ..vs("C:/Photos") }).unwrap();
+        db.save_folder_sort("C:/Photos", SortKey::Taken, true).unwrap();
+        // A second tab still showing the old order saves its scroll position.
+        db.save_view_state(&ViewState { scroll_offset: 50.0, thumb_size: 300, ..vs("C:/Photos") }).unwrap();
+        let v = db.view_state("C:/Photos").unwrap().unwrap();
+        assert_eq!((v.sort, v.sort_desc, v.thumb_size, v.scroll_offset), (SortKey::Taken, true, 300, 50.0));
+        // Removed from the recent folders: the view goes at the next start, the sort stays.
+        db.forget_recent("C:/Photos").unwrap();
+        assert_eq!(db.prune_shell_tables(now).unwrap().1, 1);
+        let v = db.view_state("c:/photos").unwrap().unwrap();
+        assert_eq!(v, ViewState { sort: SortKey::Taken, sort_desc: true, ..vs("c:/photos") });
+        // Back to name order is a choice too, whatever the spelling; one row per folder.
+        db.save_folder_sort("c:/PHOTOS", SortKey::Name, false).unwrap();
+        assert_eq!(db.view_state("C:/Photos").unwrap().unwrap().sort, SortKey::Name);
+        let rows: i64 = db.conn.query_row("SELECT COUNT(*) FROM folder_sort", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 1);
+        assert_eq!(db.view_state("C:/Other").unwrap(), None);
+    }
+
+    #[test]
+    fn migration_014_keeps_the_sorts_chosen_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("lumen.db");
+        let db = Db::open(&p).unwrap();
+        db.save_view_state(&ViewState { sort: SortKey::Size, sort_desc: true, ..vs("C:/a") }).unwrap();
+        db.save_view_state(&vs("C:/b")).unwrap();
+        db.conn.execute_batch("DROP TABLE folder_sort; PRAGMA user_version = 13").unwrap();
+        drop(db);
+        let db = Db::open(&p).unwrap();
+        db.prune_shell_tables(0).unwrap();
+        let v = db.view_state("C:/a").unwrap().unwrap();
+        assert_eq!((v.sort, v.sort_desc), (SortKey::Size, true));
+        assert_eq!(db.view_state("C:/b").unwrap(), None);
     }
 
     #[test]

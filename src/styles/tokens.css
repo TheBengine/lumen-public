@@ -4,6 +4,8 @@
   --bg: #0e0e0f;
   --surface: #17171a;
   --surface-2: #222226;
+  --folder-front: #2c2c31;
+  --folder-back: #4a4a54;
   --text: #ececf0;
   --text-muted: #a3a3ad;
   --accent: #8fb3ff;
@@ -12,6 +14,8 @@
   --wave-rest: #5d5d66;
   --radius: 6px;
   --gap: 6px;
+  /* Between the grid's tiles (GAP in src/app/layout.ts). */
+  --grid-gap: 10px;
   --tile-0: 120px;
   --tile-1: 170px;
   --tile-2: 240px;

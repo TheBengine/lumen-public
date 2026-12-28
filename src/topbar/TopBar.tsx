@@ -31,6 +31,8 @@ export interface TopBarProps {
   /** Image tiles show their names all the time. */
   showNames: boolean;
   onToggleNames(): void;
+  /** ⋯ → Split by date: date headings in the grid. */
+  splitDatesMenu: MenuItem;
   /** Opens Windows' Default apps page on Lumen. */
   onSetDefault(): void;
   onShowShortcuts(): void;
@@ -263,6 +265,7 @@ export default function TopBar(p: TopBarProps) {
               { label: "Set Lumen as default app…", onSelect: p.onSetDefault, divider: true },
               { label: p.showHidden ? "Hide hidden files" : "Show hidden files", hint: "Ctrl+H", onSelect: p.onToggleHidden, divider: true },
               { label: p.showNames ? "Show names on hover" : "Always show names", onSelect: p.onToggleNames },
+              p.splitDatesMenu,
               ...(p.onToggleAskBeforeDelete && p.askBeforeDelete != null
                 ? [{ label: p.askBeforeDelete ? "Delete without asking" : "Ask before deleting", onSelect: p.onToggleAskBeforeDelete }]
                 : []),
