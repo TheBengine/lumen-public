@@ -225,6 +225,18 @@ fn build_entry(path: &Path, md: &std::fs::Metadata) -> Option<Entry> {
     })
 }
 
+pub(crate) fn folder_entry(path: &Path, md: &std::fs::Metadata) -> FolderEntry {
+    let name = file_name(path);
+    FolderEntry {
+        path: path.to_string_lossy().into_owned(),
+        sort_key: crate::name_order::sort_key(&name),
+        name,
+        modified_ms: modified_ms(md),
+        size: md.len(),
+        thumb: false,
+    }
+}
+
 /// Metadata of a directory entry. On Windows `DirEntry::metadata` comes free with the directory
 /// listing (no open, no extra system call); only symlinks and junctions are followed with a real
 /// stat, so linked folders list as folders.
@@ -315,15 +327,7 @@ pub fn scan_folder(path: &Path) -> Result<FolderListing, MediaError> {
             continue;
         }
         if md.is_dir() {
-            let name = file_name(&p);
-            folders.push(FolderEntry {
-                path: p.to_string_lossy().into_owned(),
-                sort_key: crate::name_order::sort_key(&name),
-                name,
-                modified_ms: modified_ms(&md),
-                size: md.len(),
-                thumb: false,
-            });
+            folders.push(folder_entry(&p, &md));
         } else if let Some(e) = build_entry(&p, &md) {
             files.push(e);
         }

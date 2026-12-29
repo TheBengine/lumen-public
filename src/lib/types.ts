@@ -240,7 +240,7 @@ export interface TagCount {
 }
 
 export interface SearchQuery {
-  /** Words matched against tag prefixes and file names; all must match. */
+  /** Words matched against tag prefixes, file names and folder names; all must match. */
   text: string;
   /** At least this many stars; null or 0 = any. */
   minStars?: number | null;
@@ -249,9 +249,13 @@ export interface SearchQuery {
 }
 
 export interface SearchResult {
+  /** Folders whose name matches (none when the search asks for stars, rejected or unrated). */
+  folders: FolderEntry[];
   files: Entry[];
   /** More than 5 000 files matched; only the newest 5 000 are listed. */
   capped: boolean;
+  /** There may be more folders: the look on disk ran out of time, or too many matched. */
+  foldersCut: boolean;
 }
 
 export type ConflictPolicy = "ask" | "keepBoth" | "skip" | "replace" | "skipIdentical" | "replaceIfNewer" | "replaceIfLarger";

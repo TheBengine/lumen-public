@@ -27,12 +27,12 @@ import { useMarks } from "../grid/useMarks";
 import { applyChange, filterItems, needsRescan, sortItems } from "../lib/listing";
 import type { FileMeta, FolderListing, OpenResult, SearchQuery, TagCount, ViewState } from "../lib/types";
 import { metaStore } from "../library/metaStore";
-import { isSearchPath, queryLabel, realFolder, searchListing } from "../library/searchView";
+import { isSearchPath, queryLabel, queryOf, realFolder, searchListing, searchPath } from "../library/searchView";
 import { backMenu, historyAfter, type NavStep } from "./history";
 import { driveBit, driveChanged, driveWatch } from "../places/driveWatch";
 import { errorText, isMediaError } from "./messages";
 import type { Notify } from "./notifications";
-import { childOf, norm, parentOf, samePath } from "./paths";
+import { childOf, isBelow, norm, parentOf, samePath } from "./paths";
 import { shouldApplyRefresh, shouldStartRefresh } from "./refresh";
 import { useEditedPaths } from "./useEditedPaths";
 
@@ -66,11 +66,11 @@ const subscribeMeta = (l: () => void) => metaStore.subscribe(l);
 
 // --- what every pane of every tab shows: the shared stores keep exactly that ---
 
-/** Per view: the real folder it shows, or the files of its search view. */
+/** Per view: the real folder it shows, or the folders and files of its search view. */
 const shown = new Map<string, { folder: string | null; files: ReadonlySet<string> | null }>();
 
 function showFolder(view: string, listing: FolderListing) {
-  if (isSearchPath(listing.path)) shown.set(view, { folder: null, files: new Set(listing.files.map((f) => norm(f.path))) });
+  if (isSearchPath(listing.path)) shown.set(view, { folder: null, files: new Set([...listing.folders, ...listing.files].map((f) => norm(f.path))) });
   else shown.set(view, { folder: listing.path, files: null });
 }
 
@@ -189,6 +189,10 @@ export function usePane({ view, live, initialFolder, autoOpen, onGrid, notify, s
   const history = useRef<string[]>([]);
   /** Folders left with Back, newest last (cleared by any other navigation). */
   const forward = useRef<string[]>([]);
+  /** The folder each search started from: folders are looked for below it first. */
+  const searchFrom = useRef(new Map<string, string | null>());
+  /** How each search view was left (its sort, selection and scroll), for Back to it. */
+  const searchViews = useRef(new Map<string, ViewState>());
   const listingRef = useRef<FolderListing | null>(null);
   const viewStateRef = useRef<ViewState | null>(null);
   const saveTimer = useRef<number | undefined>(undefined);
@@ -291,6 +295,19 @@ export function usePane({ view, live, initialFolder, autoOpen, onGrid, notify, s
   );
   loadMetaRef.current = loadMeta;
 
+  /** Back and Forward after the pane goes from the view on screen to `path`. */
+  const recordStep = useCallback((path: string, step: NavStep) => {
+    const prev = listingRef.current?.path ?? null;
+    // One search after another is the same place, refined.
+    const refined = step.type === "push" && isSearchPath(prev) && isSearchPath(path);
+    const leaving = prev !== null && !samePath(prev, path) && !refined ? prev : null;
+    if (prev !== null && isSearchPath(prev) && viewStateRef.current) searchViews.current.set(prev, viewStateRef.current);
+    const h = historyAfter({ back: history.current, forward: forward.current }, step, leaving);
+    history.current = h.back;
+    forward.current = h.forward;
+    setCanBack(h.back.length > 0);
+  }, []);
+
   // --- opening folders ---
   const openRef = useRef<(path: string, mode: OpenMode, then?: (l: FolderListing, vs: ViewState) => void) => Promise<void>>(() =>
     Promise.resolve(),
@@ -343,17 +360,16 @@ export function usePane({ view, live, initialFolder, autoOpen, onGrid, notify, s
           }
           if (seq !== openSeq.current) return;
           vs = saved ?? defaultViewState(l.path);
+          // Coming out of a folder: its tile (or the one on the way to it) is the one last open.
+          const from = listingRef.current?.path;
+          const out = from && !isSearchPath(from) ? l.folders.find((f) => samePath(f.path, from) || isBelow(from, f.path)) : undefined;
+          if (out) vs = { ...vs, selectedPath: out.path };
           setQuery("");
         }
         const prev = listingRef.current;
-        // A search view is not a place to come back to (Back from it returns to the folder before it).
-        const leaving = prev && !isSearchPath(prev.path) && !samePath(prev.path, l.path) ? prev.path : null;
         const step: NavStep =
           mode === "push" ? { type: "push" } : mode === "back" ? { type: "back", steps: backSteps } : mode === "forward" ? { type: "forward" } : { type: "stay" };
-        const h = historyAfter({ back: history.current, forward: forward.current }, step, leaving);
-        history.current = h.back;
-        forward.current = h.forward;
-        setCanBack(history.current.length > 0);
+        recordStep(l.path, step);
         showFolder(view, l);
         if (!prev || !samePath(prev.path, l.path)) pruneStores();
         listingRef.current = l;
@@ -422,7 +438,7 @@ export function usePane({ view, live, initialFolder, autoOpen, onGrid, notify, s
         if (mode !== "refresh" && navInFlight.current === seq) navInFlight.current = 0;
       }
     },
-    [view, flushViewState, showMessage, notify, loadMeta, fillMeta],
+    [view, flushViewState, showMessage, notify, loadMeta, fillMeta, recordStep],
   );
   openRef.current = openTo;
 
@@ -459,49 +475,28 @@ export function usePane({ view, live, initialFolder, autoOpen, onGrid, notify, s
   /** A number that changes with every navigation, so a caller can tell whether the user moved on. */
   const navSeq = useCallback(() => openSeq.current, []);
 
-  const goBack = useCallback(() => {
-    const prev = history.current[history.current.length - 1];
-    if (prev) void openTo(prev, "back");
-  }, [openTo]);
-  /** The Back button's menu: `steps` folders back at once. */
-  const goBackTo = useCallback(
-    (steps: number) => {
-      const target = history.current[history.current.length - steps];
-      if (target) void openTo(target, "back", undefined, steps);
-    },
-    [openTo],
-  );
-
-  const goForward = useCallback(() => {
-    const next = forward.current[forward.current.length - 1];
-    if (next) void openTo(next, "forward");
-  }, [openTo]);
-
-  const goUp = useCallback(() => {
-    const l = listingRef.current;
-    if (l && isSearchPath(l.path)) return goBack();
-    const parent = l && parentOf(l.path);
-    if (parent) void openTo(parent, "push");
-  }, [openTo, goBack]);
-
   // --- library search view ---
-  /** Shows the hits of `q` as a search view. `rerun` refreshes the open search (after a file batch). */
+  /**
+   * Shows the hits of `q` as a search view. "rerun" refreshes the open search (after a file batch);
+   * "back" and "forward" return to one, as it was left.
+   */
   const openSearch = useCallback(
-    async (q: SearchQuery, rerun = false) => {
+    async (q: SearchQuery, mode: "push" | "back" | "forward" | "rerun" = "push", backSteps = 1) => {
+      const rerun = mode === "rerun";
       const seq = ++openSeq.current;
       void flushViewState();
       try {
-        const res = await searchLibrary(q);
+        const cur = listingRef.current?.path ?? null;
+        const path = searchPath(q);
+        const from = mode !== "push" ? searchFrom.current.get(path) : cur !== null && isSearchPath(cur) ? searchFrom.current.get(cur) : cur;
+        const res = await searchLibrary(q, from ?? null);
         if (seq !== openSeq.current) return;
-        const l = searchListing(q, res.files);
-        const prev = listingRef.current;
-        if (!rerun && prev && !isSearchPath(prev.path)) {
-          history.current.push(prev.path);
-          forward.current = [];
-        }
-        setCanBack(history.current.length > 0);
+        const l = searchListing(q, res.folders, res.files);
+        searchFrom.current.set(path, from ?? null);
         const keep = rerun && viewStateRef.current && samePath(viewStateRef.current.folder, l.path);
-        const vs = keep ? viewStateRef.current! : { ...defaultViewState(l.path), sort: "modified" as const, sortDesc: true };
+        const returned = mode === "back" || mode === "forward" ? searchViews.current.get(l.path) : undefined;
+        const vs = keep ? viewStateRef.current! : (returned ?? { ...defaultViewState(l.path), sort: "modified" as const, sortDesc: true });
+        if (!rerun) recordStep(l.path, mode === "back" ? { type: "back", steps: backSteps } : { type: mode });
         showFolder(view, l);
         // A re-run keeps the thumbnails and ratings it already has (no flicker after a file batch).
         if (!rerun) pruneStores();
@@ -514,16 +509,51 @@ export function usePane({ view, live, initialFolder, autoOpen, onGrid, notify, s
         if (!rerun) setQuery("");
         void loadMeta(l.path, l.files.map((f) => f.path));
         if (!rerun) callbacks.current.onOpened?.();
+        if (mode !== "push") return;
         if (res.capped) showMessage("Showing the newest 5 000 matches.");
-        else if (!rerun && res.files.length === 0) showMessage("No rated, tagged or edited files match.");
+        else if (res.foldersCut) showMessage("Not every folder was looked through. Open a folder closer to the one you want and search again to find more.");
+        else if (res.files.length === 0 && res.folders.length === 0) showMessage("No folders, and no rated, tagged or edited files match.");
       } catch (e) {
         if (seq !== openSeq.current) return;
         console.error("search_library failed", e);
         showMessage(errorText(e, "search the library"), true);
       }
     },
-    [view, flushViewState, loadMeta, showMessage],
+    [view, flushViewState, loadMeta, showMessage, recordStep],
   );
+
+  /** Goes to a place in the history: a folder, or a search (which runs again). */
+  const goTo = useCallback(
+    (path: string, mode: "back" | "forward", steps = 1) => {
+      if (isSearchPath(path)) void openSearch(queryOf(path), mode, steps);
+      else void openTo(path, mode, undefined, steps);
+    },
+    [openTo, openSearch],
+  );
+  const goBack = useCallback(() => {
+    const prev = history.current[history.current.length - 1];
+    if (prev) goTo(prev, "back");
+  }, [goTo]);
+  /** The Back button's menu: `steps` folders back at once. */
+  const goBackTo = useCallback(
+    (steps: number) => {
+      const target = history.current[history.current.length - steps];
+      if (target) goTo(target, "back", steps);
+    },
+    [goTo],
+  );
+
+  const goForward = useCallback(() => {
+    const next = forward.current[forward.current.length - 1];
+    if (next) goTo(next, "forward");
+  }, [goTo]);
+
+  const goUp = useCallback(() => {
+    const l = listingRef.current;
+    if (l && isSearchPath(l.path)) return goBack();
+    const parent = l && parentOf(l.path);
+    if (parent) void openTo(parent, "push");
+  }, [openTo, goBack]);
 
   /** F5: the folder (or search) again, keeping the screen, the view and the search text. */
   const refresh = useCallback(() => {
@@ -531,7 +561,7 @@ export function usePane({ view, live, initialFolder, autoOpen, onGrid, notify, s
     if (!l) return;
     const q = searchQueryRef.current;
     if (isSearchPath(l.path)) {
-      if (q) void openSearch(q, true);
+      if (q) void openSearch(q, "rerun");
     } else void openTo(l.path, "refresh");
   }, [openTo, openSearch]);
 
@@ -653,13 +683,14 @@ export function usePane({ view, live, initialFolder, autoOpen, onGrid, notify, s
   const itemsRef = useRef(items);
   itemsRef.current = items;
 
-  const markControls = useMarks(listing?.path ?? null, items.files);
+  const markControls = useMarks(listing?.path ?? null, items);
   const { markMode, marks } = markControls;
   const { editedPaths, refreshEdited } = useEditedPaths(listing, live && onGrid, showMessage);
   // One pass per change of the marks or the list (not per render, e.g. per arrow key).
-  const { markedVisible, markedBytes } = useMemo(() => {
-    if (!markMode) return { markedVisible: [] as string[], markedBytes: 0 };
-    const out: string[] = [];
+  const { markedVisible, markedFolders, markedBytes } = useMemo(() => {
+    if (!markMode) return { markedVisible: [] as string[], markedFolders: 0, markedBytes: 0 };
+    const out = items.folders.filter((f) => marks.set.has(f.path)).map((f) => f.path);
+    const folders = out.length;
     let bytes = 0;
     for (const f of items.files) {
       if (marks.set.has(f.path)) {
@@ -667,8 +698,8 @@ export function usePane({ view, live, initialFolder, autoOpen, onGrid, notify, s
         bytes += f.size;
       }
     }
-    return { markedVisible: out, markedBytes: bytes };
-  }, [markMode, marks, items.files]);
+    return { markedVisible: out, markedFolders: folders, markedBytes: bytes };
+  }, [markMode, marks, items]);
   const markedImages = useMemo(() => imagesOnly(markedVisible, items.files), [markedVisible, items.files]);
 
   const searchLabel = listing && isSearchPath(listing.path) && searchQuery ? queryLabel(searchQuery) : null;
@@ -712,6 +743,7 @@ export function usePane({ view, live, initialFolder, autoOpen, onGrid, notify, s
     itemsRef,
     markControls,
     markedVisible,
+    markedFolders,
     markedBytes,
     markedImages,
     editedPaths,

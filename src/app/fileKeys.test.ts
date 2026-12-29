@@ -103,9 +103,8 @@ describe("Explorer file keys", () => {
     expect(worksOnFolders({ type: "tags" })).toBe(false);
     expect(worksOnFolders({ type: "renameMany" })).toBe(false);
   });
-  it("a selected folder tile is a target when folders are given", () => {
-    expect(targetSet(false, clear(), ["a"], "F", undefined, undefined, ["F"])).toEqual(["F"]);
-    expect(targetSet(false, clear(), ["a"], "F")).toEqual([]);
-    expect(targetSet(false, clear(), ["a"], "x", undefined, "F", ["F"])).toEqual(["F"]);
+  it("selected and marked folders are targets like files", () => {
+    expect(targetSet(false, clear(), ["F", "a"], "F")).toEqual(["F"]);
+    expect(targetSet(true, toggle(toggle(clear(), "a"), "F"), ["F", "a", "b"], "b")).toEqual(["F", "a"]);
   });
 });

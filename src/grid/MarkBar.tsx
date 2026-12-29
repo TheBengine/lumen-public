@@ -9,7 +9,7 @@ interface Props {
 
 export default function MarkBar({ label, editCount, onEdit, onCancel }: Props) {
   return (
-    <div className="markbar" role="toolbar" aria-label="Marked files">
+    <div className="markbar" role="toolbar" aria-label="Marked items">
       <span className="markbar-count" aria-live="polite">
         {label}
       </span>

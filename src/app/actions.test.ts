@@ -6,7 +6,7 @@ const handlers = new Proxy({} as ActionHandlers, { get: () => vi.fn() });
 const ctx: ActionContext = {
   screen: "grid",
   inFolder: true,
-  hasFiles: true,
+  hasItems: true,
   canBack: true,
   canUp: true,
   markMode: false,

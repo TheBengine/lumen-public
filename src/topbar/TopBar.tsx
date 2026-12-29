@@ -1,6 +1,7 @@
 import { MAX_TILE, MIN_TILE, tileSize } from "../app/layout";
 import { useEffect, useRef, useState, type Ref } from "react";
 import { splitPath } from "../app/paths";
+import { isSearchPath, queryLabel, queryOf } from "../library/searchView";
 import type { Filter, RatingFilter, SortKey, TagCount, ViewState } from "../lib/types";
 import { BackIcon, FolderIcon, MoreIcon, PanesIcon, PrivateIcon, SidebarIcon, SortAscIcon, SortDescIcon, UpIcon } from "./icons";
 import Menu, { type MenuAt, type MenuItem } from "../fileops/Menu";
@@ -132,7 +133,7 @@ export default function TopBar(p: TopBarProps) {
     setMenu({
       label: "Recent locations",
       at,
-      items: list.map((h) => ({ label: lastName(h.path), title: h.path, onSelect: () => p.onBackTo(h.steps) })),
+      items: list.map((h) => ({ ...(isSearchPath(h.path) ? { label: `Search: ${queryLabel(queryOf(h.path))}` } : { label: lastName(h.path), title: h.path }), onSelect: () => p.onBackTo(h.steps) })),
     });
   };
   const openCrumbMenu = (path: string, at: MenuAt) =>
@@ -225,7 +226,7 @@ export default function TopBar(p: TopBarProps) {
         <button
           className="btn"
           type="button"
-          title={lockedTitle("Search rated, tagged and edited files (Ctrl+Shift+F)")}
+          title={lockedTitle("Search folders, and rated, tagged and edited files (Ctrl+Shift+F)")}
           disabled={locked}
           onClick={p.onSearchLibrary}
         >
@@ -334,7 +335,7 @@ export default function TopBar(p: TopBarProps) {
         className="search"
         type="search"
         placeholder="Search names (Ctrl+F)"
-        aria-label="Search file names"
+        aria-label="Search names"
         value={p.query}
         onChange={(e) => p.onQuery(e.target.value)}
         onKeyDown={(e) => {

@@ -804,17 +804,16 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
   const visiblePaths = markControls.paths;
   const markedImages = pane.markedImages;
   const editMarked = () => void editPaths(markedImages);
-  const folderPaths = items.folders.map((f) => f.path);
   const isFolderTile = (path: string) => items.folders.some((f) => samePath(f.path, path));
   const fileActions = useFileActions({
-    targets: (viewerPath, contextPath) => targetSet(markMode, marks, visiblePaths, viewState?.selectedPath, viewerPath, contextPath, folderPaths),
+    targets: (viewerPath, contextPath) => targetSet(markMode, marks, visiblePaths, viewState?.selectedPath, viewerPath, contextPath),
     showMessage,
     openFolder: () => realFolder(listing?.path),
     isFolder: isFolderTile,
     onCreatedFolder: onSelectPath,
     onChanged: () => {
       const q = searchQueryRef.current;
-      if (q && isSearchPath(listingRef.current?.path)) void openSearch(q, true);
+      if (q && isSearchPath(listingRef.current?.path)) void openSearch(q, "rerun");
     },
     onMoved: (pairs) => {
       markControls.moved(pairs);
@@ -833,7 +832,7 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
     if (!both) return;
     const to = otherPane.folder;
     if (!to) return showMessage(otherPane.listing ? "The other pane shows search results, not a folder." : "The other pane is still opening its folder.");
-    const files = paths ?? targetSet(markMode, marks, visiblePaths, viewState?.selectedPath, undefined, undefined, folderPaths);
+    const files = paths ?? targetSet(markMode, marks, visiblePaths, viewState?.selectedPath);
     if (files.length === 0) return showMessage("Select what to send to the other pane first.");
     if (pane.folder && samePath(pane.folder, to)) return showMessage("Both panes show the same folder.");
     void fileActions.transfer(kind, files, to);
@@ -921,7 +920,7 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
   const [blankAt, setBlankAt] = useState<MenuAt | undefined>(undefined);
   const drag = useTileDrag({
     // The target set when the dragged tile is part of it, otherwise that tile alone.
-    filesFor: (path) => targetSet(markMode, marks, visiblePaths, viewState?.selectedPath, undefined, path, folderPaths),
+    filesFor: (path) => targetSet(markMode, marks, visiblePaths, viewState?.selectedPath, undefined, path),
     // A real Windows drag, as in Explorer: other programs take the files themselves; a drop on one
     // of Lumen's own folders (tile or breadcrumb) moves them there, or copies with Ctrl.
     onDrag: (paths) => {
@@ -1006,7 +1005,7 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
   const actionCtx: ActionContext = {
     screen,
     inFolder: !!folderPath,
-    hasFiles: items.files.length > 0,
+    hasItems: visiblePaths.length > 0,
     canBack,
     canUp: pane.canUp,
     markMode,
@@ -1319,7 +1318,7 @@ function TabView({ tab, active, boot, shell, handleRef }: TabViewProps) {
             },
             { label: viewState.sortDesc ? "Ascending" : "Descending", onSelect: () => setViewState({ sortDesc: !viewState.sortDesc }) },
             splitDatesMenu,
-            { label: "Select all", hint: "Ctrl+A", onSelect: actions.find((a) => a.id === "mark-all")!.run, disabled: items.files.length === 0 },
+            { label: "Select all", hint: "Ctrl+A", onSelect: actions.find((a) => a.id === "mark-all")!.run, disabled: visiblePaths.length === 0 },
             { label: "Show in Explorer", onSelect: () => folderPath && void fileActions.reveal([folderPath]), disabled: !folderPath, divider: true },
             { label: "Copy folder path", onSelect: () => folderPath && void fileActions.copyPath([folderPath]), disabled: !folderPath },
           ]}

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { isSearchPath, queryLabel, realFolder, searchListing, searchPath } from "./searchView";
+import { isSearchPath, queryLabel, queryOf, realFolder, searchListing, searchPath } from "./searchView";
 
 const entry = (path: string) => ({ path, name: path.split("\\").pop()!, kind: "image" as const, ext: "jpg", size: 1, modifiedMs: 0, sortKey: "" });
 
@@ -18,6 +18,12 @@ describe("search paths", () => {
     const b = searchPath({ text: "ferie", minStars: 4, rejected: false, unrated: false });
     expect(a).not.toBe(b);
   });
+
+  test("the path gives its query back", () => {
+    const q = { text: 'ferie "2024" \u00e6', minStars: null, rejected: false, unrated: true };
+    expect(queryOf(searchPath(q))).toEqual(q);
+    expect(queryOf(searchPath({ ...q, minStars: 3 })).minStars).toBe(3);
+  });
 });
 
 describe("queryLabel", () => {
@@ -30,10 +36,10 @@ describe("queryLabel", () => {
   });
 });
 
-test("searchListing has no subfolders and keeps the hits in order", () => {
+test("searchListing keeps the folders and hits in order", () => {
   const q = { text: "x", rejected: false, unrated: false };
-  const l = searchListing(q, [entry("C:\\b\\2.jpg"), entry("C:\\a\\1.jpg")]);
+  const l = searchListing(q, [{ path: "C:\\x", name: "x", modifiedMs: 0, sortKey: "x" }], [entry("C:\\b\\2.jpg"), entry("C:\\a\\1.jpg")]);
   expect(l.path).toBe(searchPath(q));
-  expect(l.folders).toEqual([]);
+  expect(l.folders.map((f) => f.path)).toEqual(["C:\\x"]);
   expect(l.files.map((f) => f.path)).toEqual(["C:\\b\\2.jpg", "C:\\a\\1.jpg"]);
 });

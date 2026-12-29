@@ -1,4 +1,4 @@
-import type { Entry, FolderListing, SearchQuery } from "../lib/types";
+import type { Entry, FolderEntry, FolderListing, SearchQuery } from "../lib/types";
 
 /**
  * A library search shows its hits as a folder-like "search view". Its listing path starts with this
@@ -16,6 +16,12 @@ export function searchPath(q: SearchQuery): string {
   return `${SEARCH_PREFIX}${JSON.stringify([q.text.trim(), q.minStars ?? 0, q.rejected, q.unrated])}`;
 }
 
+/** The query a search view's path was made from, so Back can run it again. */
+export function queryOf(path: string): SearchQuery {
+  const [text, minStars, rejected, unrated] = JSON.parse(path.slice(SEARCH_PREFIX.length)) as [string, number, boolean, boolean];
+  return { text, minStars: minStars || null, rejected, unrated };
+}
+
 /** What the breadcrumb shows after "Search:". */
 export function queryLabel(q: SearchQuery): string {
   const parts: string[] = [];
@@ -26,6 +32,6 @@ export function queryLabel(q: SearchQuery): string {
   return parts.length > 0 ? parts.join(" · ") : "All known files";
 }
 
-export function searchListing(q: SearchQuery, files: Entry[]): FolderListing {
-  return { path: searchPath(q), folders: [], files };
+export function searchListing(q: SearchQuery, folders: FolderEntry[], files: Entry[]): FolderListing {
+  return { path: searchPath(q), folders, files };
 }

@@ -141,7 +141,8 @@ export const removeTag = (paths: string[], name: string) => invoke<null>("remove
 export const allTags = () => invoke<TagCount[]>("all_tags");
 /** The tags used by the files of `folder` (for the grid's tag filter), most used first. */
 export const folderTags = (folder: string) => invoke<TagCount[]>("folder_tags", { folder });
-export const searchLibrary = (query: SearchQuery) => invoke<SearchResult>("search_library", { query });
+/** `folder`: the open folder; folders are looked for below it first. */
+export const searchLibrary = (query: SearchQuery, folder: string | null) => invoke<SearchResult>("search_library", { query, folder });
 
 export const moveFiles = (paths: string[], target: string, policy: ConflictPolicy) =>
   invoke<TransferOutcome>("move_files", { paths, target, policy });

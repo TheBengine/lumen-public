@@ -36,9 +36,9 @@ export interface GridProps {
   /** Images with a stored edit not saved since its last change (a small dot on the tile). */
   edited: ReadonlySet<string>;
   onMark(path: string, mods: { shift: boolean; ctrl: boolean }): void;
-  /** Ctrl+A: marks every file (entering mark mode). */
+  /** Ctrl+A: marks every file and folder (entering mark mode). */
   onMarkAll(): void;
-  /** Shift + arrow keys: marks the files from the range's start (else `from`) to `to`. */
+  /** Shift + arrow keys: marks the tiles from the range's start (else `from`) to `to`. */
   onMarkRange(from: string, to: string): void;
   onToggleMarkMode(): void;
   onExitMarkMode(): void;
@@ -60,7 +60,7 @@ export interface GridProps {
   handleRef?: Ref<GridHandle>;
   /**
    * Rubber band dragged from the space between tiles: `start` when it begins, `update` with the
-   * files under it (Ctrl: added to the marks before it), `cancel` (Esc) puts the marks back.
+   * files and folders under it (Ctrl: added to the marks before it), `cancel` (Esc) puts the marks back.
    */
   band?: { start(): BandBase; update(base: BandBase, paths: string[], additive: boolean): void; cancel(base: BandBase): void };
 }
@@ -331,10 +331,13 @@ export default function Grid({ viewId, autoFocus, items, sections, viewState, on
     (i: number) => {
       const c = cellsRef.current[i];
       if (!c) return;
-      if (c.type === "folder") onOpenFolder(c.entry.path);
-      else onOpenFile(i - folderCount);
+      if (c.type === "folder") {
+        // The folder last open keeps the ring, as a file does after the viewer.
+        select(i);
+        onOpenFolder(c.entry.path);
+      } else onOpenFile(i - folderCount);
     },
-    [onOpenFolder, onOpenFile, folderCount],
+    [select, onOpenFolder, onOpenFile, folderCount],
   );
 
   const markModeRef = useRef(markMode);
@@ -343,15 +346,13 @@ export default function Grid({ viewId, autoFocus, items, sections, viewState, on
     (i: number, mods: { shift: boolean; ctrl: boolean }) => {
       const c = cellsRef.current[i];
       if (!c) return;
-      switch (clickAction(c.type, markModeRef.current, mods.ctrl)) {
+      switch (clickAction(markModeRef.current, mods.ctrl)) {
         case "mark":
           select(i);
           onMark(c.entry.path, mods);
           break;
         case "open":
           open(i);
-          break;
-        case "none":
           break;
       }
     },
@@ -360,12 +361,12 @@ export default function Grid({ viewId, autoFocus, items, sections, viewState, on
 
   const onContextRef = useRef(onContextMenu);
   onContextRef.current = onContextMenu;
-  /** Right-click on a tile: selects it (outside mark mode, or a folder) and opens its menu. */
+  /** Right-click on a tile: selects it (outside mark mode) and opens its menu. */
   const context = useCallback(
     (i: number, x: number, y: number) => {
       const c = cellsRef.current[i];
       if (!c) return;
-      if (!markModeRef.current || c.type === "folder") select(i);
+      if (!markModeRef.current) select(i);
       onContextRef.current(c.entry.path, x, y);
     },
     [select],
@@ -419,9 +420,7 @@ export default function Grid({ viewId, autoFocus, items, sections, viewState, on
       s.height = `${r.bottom - r.top}px`;
     }
     const cs = cellsRef.current;
-    const hits = bandCells(b.start, cur, bandGeometry.current, cs.length)
-      .filter((i) => cs[i].type === "file")
-      .map((i) => cs[i].entry.path);
+    const hits = bandCells(b.start, cur, bandGeometry.current, cs.length).map((i) => cs[i].entry.path);
     const key = hits.join("\n");
     if (key === b.last) return;
     b.last = key;
@@ -516,11 +515,11 @@ export default function Grid({ viewId, autoFocus, items, sections, viewState, on
       onMarkAll();
       return;
     }
-    // Ctrl+Space: mark or unmark the selected file.
+    // Ctrl+Space: mark or unmark the selected file or folder.
     if (ctrl && !e.altKey && !e.shiftKey && e.key === " " && !isField(e.target)) {
       e.preventDefault();
       const c = cells[selectedIndex];
-      if (c?.type === "file") onMark(c.entry.path, { shift: false, ctrl: true });
+      if (c) onMark(c.entry.path, { shift: false, ctrl: true });
       return;
     }
     const fileAction = fileKeyAction(e.nativeEvent, e.target as HTMLElement);
@@ -535,15 +534,15 @@ export default function Grid({ viewId, autoFocus, items, sections, viewState, on
       const next = moveSelection(selectedIndex, e.key as NavKey, columns, cells.length, rowsPerPage(size.height, tile), rows?.starts);
       if (next < 0) return;
       virtualizer.scrollToIndex(rowOf(next, shape), { align: "auto" });
-      // Shift + arrows (Home, End, Page keys) mark the range of files, as in Explorer.
+      // Shift + arrows (Home, End, Page keys) mark the range, as in Explorer.
       const from = cells[selectedIndex];
       const to = cells[next];
-      if (e.shiftKey && from?.type === "file" && to?.type === "file") onMarkRange(from.entry.path, to.entry.path);
+      if (e.shiftKey && from && to) onMarkRange(from.entry.path, to.entry.path);
       if (next !== selectedIndex) select(next);
     } else if (e.shiftKey) {
       return;
-    } else if (e.key === " " && markMode && cells[selectedIndex]?.type === "file" && !isField(e.target)) {
-      // Space marks or unmarks the selected file while marking.
+    } else if (e.key === " " && markMode && cells[selectedIndex] && !isField(e.target)) {
+      // Space marks or unmarks the selected tile while marking.
       e.preventDefault();
       onMark(cells[selectedIndex].entry.path, { shift: false, ctrl: true });
     } else if (e.key === "Escape" && markMode) {

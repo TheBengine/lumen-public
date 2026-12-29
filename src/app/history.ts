@@ -15,8 +15,8 @@ export type NavStep =
   | { type: "stay" };
 
 /**
- * The lists after a navigation. `leaving` is the folder that was open (null when there was none or
- * it is not a place to come back to, such as a search view). Jumping back several places puts the
+ * The lists after a navigation. `leaving` is the folder (or search view) that was open, null when
+ * there was none or it is not a place to come back to. Jumping back several places puts the
  * skipped ones on Forward in order, so Forward walks back through them as in Explorer.
  */
 export function historyAfter(h: NavHistory, step: NavStep, leaving: string | null): NavHistory {

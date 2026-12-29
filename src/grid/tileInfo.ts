@@ -1,6 +1,7 @@
 // What a tile says on hover (its title): name, size and dates, plus what media info adds.
 import type { Entry, FolderEntry, MediaInfo } from "../lib/types";
 import { bytesText } from "../viewer/photoInfo";
+import { parentOf } from "../app/paths";
 import { formatDuration } from "./duration";
 
 const dateTime = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -28,7 +29,9 @@ export function fileTooltip(entry: Entry, info?: MediaInfo): string {
   return lines.join("\n");
 }
 
+/** Lines of a folder tile's tooltip; where it lies tells folders of one name in a search apart. */
 export function folderTooltip(entry: FolderEntry): string {
   const modified = fileTimeText(entry.modifiedMs);
-  return modified ? `${entry.name}\nmodified ${modified}` : entry.name;
+  const parent = parentOf(entry.path);
+  return [entry.name, parent && `in ${parent}`, modified && `modified ${modified}`].filter(Boolean).join("\n");
 }

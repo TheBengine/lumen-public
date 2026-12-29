@@ -10,7 +10,7 @@ interface Props {
 
 const STAR_OPTIONS = [0, 1, 2, 3, 4, 5];
 
-/** `Ctrl+Shift+F`: find rated, tagged and edited files across every folder Lumen has seen. */
+/** `Ctrl+Shift+F`: find folders by name, and rated, tagged and edited files across every folder Lumen has seen. */
 export default function LibrarySearch({ initial, onSearch, onClose }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(initial?.text ?? "");
@@ -22,13 +22,13 @@ export default function LibrarySearch({ initial, onSearch, onClose }: Props) {
 
   return (
     <Dialog title="Search library" className="search-dialog" initialFocus={inputRef} onEscape={onClose}>
-      <p className="dialog-text">Searches rated, tagged and edited files.</p>
+      <p className="dialog-text">Searches folder names, and rated, tagged and edited files.</p>
       <input
         ref={inputRef}
         className="search"
         type="search"
-        placeholder="Tags or file names"
-        aria-label="Tags or file names"
+        placeholder="Tags, file or folder names"
+        aria-label="Tags, file or folder names"
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {

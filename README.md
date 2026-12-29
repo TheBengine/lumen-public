@@ -2,7 +2,7 @@
 
 A fast, calm viewer and editor for pictures, video and sound on Windows.
 
-- **Browse** folders as a thumbnail grid, in tabs or two folders side by side. Each folder remembers its own sorting, and can be split by day or month.
+- **Browse** folders as a thumbnail grid, in tabs or two folders side by side. Each folder remembers its own sorting, and can be split by day or month. Folders are found by name in the search and can be marked together with files.
 - **View** JPEG, PNG, WEBP, GIF, BMP, AVIF, HEIC and JPEG XL pictures, and play video and audio. Every picture opens with all of it on screen. Holding an arrow key flips through large photos without waiting: each one shows at a lower resolution first and sharpens where you stop.
 - **Continue watching** films you left partway, from the start screen. Subtitles (SRT, VTT, ASS and SSA) are found next to the film or in its `Subs` folder, and the sound language you picked last is remembered.
 - **Films** play with an optional engine, [mpv](https://mpv.io): 10- and 12-bit video, HDR10, Dolby Vision, picture subtitles, chapters, repeat between two points and speeds up to 8x. Without it a simpler player is used.

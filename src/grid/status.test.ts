@@ -17,5 +17,7 @@ describe("status strip", () => {
   it("words the marks", () => {
     expect(markedText(5, 240_000_000)).toBe("5 marked, 240.0 MB");
     expect(markedText(0, 0)).toBe("0 marked");
+    expect(markedText(5, 240_000_000, 1)).toBe("5 marked (1 folder), 240.0 MB");
+    expect(markedText(2, 0, 2)).toBe("2 marked (2 folders)");
   });
 });

@@ -6,7 +6,7 @@ export interface ActionContext {
   screen: ShellScreen;
   /** A real folder is open (not a search view). */
   inFolder: boolean;
-  hasFiles: boolean;
+  hasItems: boolean;
   canBack: boolean;
   canUp: boolean;
   markMode: boolean;
@@ -120,7 +120,7 @@ export function buildActions(h: ActionHandlers): AppAction[] {
     a("split", (c) => (c.split ? "Close the second pane" : "Two folders side by side"), "View", (c) => onGrid(c) && (c.split || (c.canSplit && c.inFolder)), h.toggleSplit, "F3"),
     a("switch-pane", "Go to the other pane", "View", (c) => onGrid(c) && c.twoPanes, h.switchPane, "F6"),
     a("mark-mode", (c) => (c.markMode ? "Stop marking" : "Mark images to edit"), "Files", onGrid, h.toggleMarkMode, "E"),
-    a("mark-all", "Select all", "Files", (c) => onGrid(c) && c.hasFiles, h.markAll, "Ctrl+A"),
+    a("mark-all", "Select all", "Files", (c) => onGrid(c) && c.hasItems, h.markAll, "Ctrl+A"),
     a("paste", "Paste files here", "Files", (c) => browsing(c) && c.inFolder, h.paste, "Ctrl+V"),
     a("copy-to-other-pane", "Copy to the other pane", "Files", (c) => onGrid(c) && c.twoPanes, h.copyToOtherPane, "Shift+C"),
     a("move-to-other-pane", "Move to the other pane", "Files", (c) => onGrid(c) && c.twoPanes, h.moveToOtherPane, "Shift+M"),

@@ -23,7 +23,7 @@ describe("tile tooltips", () => {
   it("leaves out unset clocks", () => {
     expect(fileTimeText(0)).toBe("");
     expect(fileTooltip({ ...entry, modifiedMs: 0 }).split("\n")[1]).toBe("6.2 MB");
-    expect(folderTooltip({ path: "C:\\p\\Trip", name: "Trip", modifiedMs: 0, sortKey: "trip" })).toBe("Trip");
-    expect(folderTooltip({ path: "C:\\p\\Trip", name: "Trip", modifiedMs: Date.UTC(2023, 0, 5), sortKey: "trip" })).toMatch(/^Trip\nmodified .*2023/);
+    expect(folderTooltip({ path: "C:\\p\\Trip", name: "Trip", modifiedMs: 0, sortKey: "trip" })).toBe("Trip\nin C:\\p");
+    expect(folderTooltip({ path: "C:\\p\\Trip", name: "Trip", modifiedMs: Date.UTC(2023, 0, 5), sortKey: "trip" })).toMatch(/^Trip\nin C:\\p\nmodified .*2023/);
   });
 });

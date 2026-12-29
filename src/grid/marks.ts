@@ -24,8 +24,8 @@ export function range(m: Marks, paths: string[], path: string): Marks {
 
 export const all = (paths: string[]): Marks => ({ set: new Set(paths), anchor: paths.length ? paths[paths.length - 1] : null });
 
-/** Marked paths that are among the visible file paths, in the order of `filePaths`. */
-export const visibleMarked = (m: Marks, filePaths: string[]): string[] => filePaths.filter((p) => m.set.has(p));
+/** Marked paths that are among the visible ones, in the order of `paths`. */
+export const visibleMarked = (m: Marks, paths: string[]): string[] => paths.filter((p) => m.set.has(p));
 
 /** The images among `paths` the editor can open (not video, sound, TIFF or camera raw). */
 export const imagesOnly = (paths: string[], files: ReadonlyArray<{ path: string; kind: string; ext: string }>): string[] => {
@@ -34,15 +34,10 @@ export const imagesOnly = (paths: string[], files: ReadonlyArray<{ path: string;
 };
 
 /**
- * What a click (or Ctrl+click) on a grid cell does. In mark mode, or with Ctrl, a file of any kind
- * is marked; a folder does nothing in mark mode (opening it would drop the marks: leave mark mode
- * first). Otherwise the cell opens.
+ * What a click (or Ctrl+click) on a grid cell does: in mark mode, or with Ctrl, the file or folder
+ * is marked. Otherwise it opens.
  */
-export function clickAction(cell: "file" | "folder", markMode: boolean, ctrl: boolean): "mark" | "open" | "none" {
-  if (cell === "file" && (markMode || ctrl)) return "mark";
-  if (markMode && cell === "folder") return "none";
-  return "open";
-}
+export const clickAction = (markMode: boolean, ctrl: boolean): "mark" | "open" => (markMode || ctrl ? "mark" : "open");
 
 /** Marks after files were moved or renamed (`[from, to]` pairs): marked paths and the anchor follow. */
 export function moved(m: Marks, pairs: [string, string][]): Marks {

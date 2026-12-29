@@ -11,6 +11,7 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
 pub mod file_id;
+pub mod folder_search;
 pub mod relink_job;
 pub mod search;
 

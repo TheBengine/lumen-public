@@ -695,6 +695,8 @@ export function useFileActions({ targets, showMessage, openFolder, onChanged, is
         const forGood = new Set(r.permanent ? r.paths : r.binless);
         const toBin = r.paths.filter((p) => !forGood.has(p));
         const gone = r.paths.filter((p) => forGood.has(p));
+        // Asked now: once they are gone the listing no longer knows which were folders.
+        const folders = new Set(r.paths.filter((p) => isFolderRef.current?.(p) ?? false));
         try {
           const results = [
             ...(toBin.length > 0 ? await recycleFiles(toBin, false) : []),
@@ -704,7 +706,7 @@ export function useFileActions({ targets, showMessage, openFolder, onChanged, is
           const failed = failedOf(results);
           if (failed.length > 0) console.error(`delete: ${failed.length} of ${results.length} files failed`, failed);
           const failure = failed.length > 0 ? `${failed.length} failed (${baseName(failed[0].from)}: ${errorText(failed[0].error, "remove it")})` : null;
-          const head = recycleText(results, forGood, isFolderRef.current);
+          const head = recycleText(results, forGood, (p) => folders.has(p));
           // Only the Recycle Bin can be undone, and only when it is the newest batch (no permanent part after it).
           const undoable = gone.length === 0 && results.some((x) => x.status === "recycled");
           showToast(head, failure, undoable ? () => void undoRedo("undo", 1, head) : undefined);

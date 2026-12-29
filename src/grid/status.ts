@@ -32,7 +32,9 @@ export function statusText(c: StatusCounts): string {
   return parts.join(", ");
 }
 
-/** "5 marked, 240.0 MB". */
-export function markedText(marked: number, bytes: number): string {
-  return marked > 0 ? `${count.format(marked)} marked, ${bytesText(bytes)}` : "0 marked";
+/** "5 marked, 240.0 MB"; with folders "5 marked (2 folders), 240.0 MB", the size being the files' alone. */
+export function markedText(marked: number, bytes: number, folders = 0): string {
+  if (marked === 0) return "0 marked";
+  const head = `${count.format(marked)} marked${folders > 0 ? ` (${plural(folders, "folder", "folders")})` : ""}`;
+  return marked > folders ? `${head}, ${bytesText(bytes)}` : head;
 }

@@ -66,6 +66,7 @@ function mount() {
     marked: [] as string[],
     opened: [] as number[],
     folders: [] as string[],
+    selected: [] as string[],
     starts: 0,
     updates: [] as { paths: string[]; additive: boolean }[],
     cancels: 0,
@@ -80,7 +81,7 @@ function mount() {
         viewId="v0"
         onOpenFile={(i) => log.opened.push(i)}
         onOpenFolder={(p) => log.folders.push(p)}
-        onSelect={() => {}}
+        onSelect={(p) => log.selected.push(p)}
         onScroll={() => {}}
         onMessage={() => {}}
         markMode={false}
@@ -155,7 +156,7 @@ describe("grid: Ctrl + drag selects", () => {
     expect(m.log.starts).toBe(0);
   });
 
-  it("Ctrl + drag from a tile draws a band that adds the files it touches", () => {
+  it("Ctrl + drag from a tile draws a band that adds the files and folders it touches", () => {
     const m = mount();
     m.send(m.tile("a.jpg"), "pointerdown", { ...at(1, 0), buttons: 1, ctrlKey: true });
     expect(captured).toEqual([]); // not yet: a click must still reach the tile
@@ -223,6 +224,17 @@ describe("grid: Ctrl + drag selects", () => {
     expect(m.log.opened).toEqual([]);
   });
 
+  it("Ctrl + click marks a folder; a plain click enters it and leaves the ring on it", () => {
+    const m = mount();
+    m.send(m.tile("Trip"), "click", { ...at(0, 0), ctrlKey: true });
+    expect(m.log.marked).toEqual([folder.path]);
+    expect(m.log.folders).toEqual([]);
+    m.log.selected.length = 0;
+    m.send(m.tile("Trip"), "click", at(0, 0));
+    expect(m.log.folders).toEqual([folder.path]);
+    expect(m.log.selected).toEqual([folder.path]);
+  });
+
   it("starts on a folder tile too, without entering the folder", () => {
     const m = mount();
     m.send(m.tile("Trip"), "pointerdown", { ...at(0, 0), buttons: 1, ctrlKey: true });
@@ -230,8 +242,7 @@ describe("grid: Ctrl + drag selects", () => {
     m.send(m.scroll, "pointerup", { ...at(1, 1), ctrlKey: true });
     m.send(m.tile("e.jpg"), "click", { ...at(1, 1), ctrlKey: true });
     expect(m.log.starts).toBe(1);
-    // Folders are not marked: only the files under the band.
-    expect(m.hits()).toEqual(["a.jpg", "d.jpg", "e.jpg"]);
+    expect(m.hits()).toEqual(["Trip", "a.jpg", "d.jpg", "e.jpg"]);
     expect(m.log.folders).toEqual([]);
     expect(m.log.presses).toEqual([]);
   });

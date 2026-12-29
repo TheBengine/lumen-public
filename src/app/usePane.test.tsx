@@ -11,12 +11,15 @@ const calls: string[] = [];
 let changed: ((c: ViewChange) => void) | null = null;
 const file = (path: string): Entry => ({ path, name: path.split("\\").pop()!, kind: "image", ext: "jpg", size: 1, modifiedMs: 1, sortKey: path });
 const listings = new Map<string, string[]>();
+/** The folders in each folder, by name. */
+const inside = new Map<string, string[]>();
+const dir = (path: string) => ({ path, name: path.split("\\").pop()!, modifiedMs: 1, sortKey: path });
 /** Folders whose drive is unplugged: nothing of their path is there. */
 const unplugged = new Set<string>();
 let drives: ((now: number, before: number) => void)[] = [];
 const errors: string[] = [];
 const list = (folder: string): OpenResult => ({
-  listing: { path: folder, folders: [], files: (listings.get(folder) ?? []).map((n) => file(`${folder}\\${n}`)) },
+  listing: { path: folder, folders: (inside.get(folder) ?? []).map((n) => dir(`${folder}\\${n}`)), files: (listings.get(folder) ?? []).map((n) => file(`${folder}\\${n}`)) },
   fellBackFrom: null,
 });
 
@@ -44,7 +47,10 @@ vi.mock("../lib/api", () => ({
   getEdits: () => Promise.resolve({ records: {}, reset: [] }),
   folderTags: () => Promise.resolve([]),
   datesTaken: () => Promise.resolve({}),
-  searchLibrary: () => Promise.resolve({ files: [], capped: false }),
+  searchLibrary: (q: { text: string }, folder: string | null) => {
+    calls.push(`search ${q.text} ${folder}`);
+    return Promise.resolve({ folders: [dir("C:\\A\\Trip"), dir("E:\\Trip 2")], files: [], capped: false, foldersCut: false });
+  },
   onFolderChanged: (cb: (c: ViewChange) => void) => {
     changed = cb;
     return Promise.resolve(() => {});
@@ -79,6 +85,7 @@ afterEach(async () => {
   root = null;
   calls.length = 0;
   listings.clear();
+  inside.clear();
   unplugged.clear();
   errors.length = 0;
 });
@@ -256,6 +263,60 @@ describe("a folder pane", () => {
     // The other pane closes: its thumbnails go.
     await render([{ view: "t1l", live: true, folder: A }]);
     expect(thumbStore.peek(`${Bf}\\x.jpg`)).toBeUndefined();
+  });
+});
+
+describe("the folder last open", () => {
+  const start = async () => {
+    inside.set(A, ["Other", "Trip"]);
+    root = createRoot(dom.container as unknown as HTMLElement);
+    await render([{ view: "t1l", live: true, folder: A }]);
+  };
+
+  it("is selected after Back, Up and a jump up over several folders", async () => {
+    await start();
+    await act(async () => panes.t1l.openTo(`${A}\\Trip`, "push"));
+    await act(async () => panes.t1l.goBack());
+    expect(panes.t1l.viewState?.selectedPath).toBe(`${A}\\Trip`);
+    await act(async () => panes.t1l.openTo(`${A}\\Other`, "push"));
+    await act(async () => panes.t1l.goUp());
+    expect(panes.t1l.viewState?.selectedPath).toBe(`${A}\\Other`);
+    await act(async () => panes.t1l.openTo(`${A}\\Trip\\Day 1`, "push"));
+    await act(async () => panes.t1l.openTo(A, "push"));
+    expect(panes.t1l.viewState?.selectedPath).toBe(`${A}\\Trip`);
+    // From somewhere else nothing is picked, also not from a folder whose name only starts the same.
+    await act(async () => panes.t1l.openTo("C:\\A\\Trip 3", "push"));
+    await act(async () => panes.t1l.openTo(A, "push"));
+    expect(panes.t1l.viewState?.selectedPath).toBeNull();
+  });
+
+  it("a folder found in a search leads back to the search, as it was left", async () => {
+    await start();
+    const q = { text: "trip", minStars: null, rejected: false, unrated: false };
+    await act(async () => panes.t1l.openSearch(q));
+    expect(panes.t1l.items.folders.map((f) => f.name)).toEqual(["Trip", "Trip 2"]);
+    await act(async () => panes.t1l.onSelectPath("E:\\Trip 2"));
+    await act(async () => panes.t1l.openTo("E:\\Trip 2", "push"));
+    await act(async () => panes.t1l.goBack());
+    expect(panes.t1l.searchLabel).toBe("trip");
+    expect(panes.t1l.viewState?.selectedPath).toBe("E:\\Trip 2");
+    await act(async () => panes.t1l.goForward());
+    expect(panes.t1l.folder).toBe("E:\\Trip 2");
+    await act(async () => panes.t1l.goBack());
+    await act(async () => panes.t1l.goBack());
+    expect(panes.t1l.folder).toBe(A);
+    expect(panes.t1l.canBack).toBe(false);
+    // Every run looks below the folder the search started from.
+    expect(calls.filter((c) => c.startsWith("search"))).toEqual(Array(3).fill(`search trip ${A}`));
+  });
+
+  it("folders are marked with the files, in the grid's order", async () => {
+    listings.set(A, ["1.jpg"]);
+    await start();
+    await act(async () => panes.t1l.markControls.markAll());
+    expect(panes.t1l.markedVisible).toEqual([`${A}\\Other`, `${A}\\Trip`, `${A}\\1.jpg`]);
+    expect(panes.t1l.markedFolders).toBe(2);
+    expect(panes.t1l.markedImages).toEqual([`${A}\\1.jpg`]);
   });
 });
 

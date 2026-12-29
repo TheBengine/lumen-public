@@ -135,13 +135,20 @@ Fast Windows desktop media viewer with image editing and batch tools.
 - Ratings (0–5 stars), reject and tags live in the app database, never in the files. Keys: `1`–`5`
   set stars, `0` clears, `X` toggles reject, `T` opens tags; they act on the target set (marked
   visible files in mark mode, otherwise the selected tile, in fullscreen the shown file). Mark
-  mode marks any media file; the editor still opens only the images.
+  mode marks any media file and folders (2026-12-29); moves, copies, the clipboard, F2 and Delete
+  act on both, ratings and tags on the files alone, the editor only on the images.
 - Metadata follows files: Lumen's own moves and renames update the database, and files renamed or
   moved in Explorer on the same drive are relinked by their Windows file ID, but only when size
   and modified time also match (guards against FAT/exFAT ID reuse). Rows of deleted files are kept
   30 days, so a file restored from the Recycle Bin keeps its stars and tags.
 - Library search (`Ctrl+Shift+F`) covers files that have a rating, reject, tag or edit; Lumen does
   not index every file it shows. Hits open as a search view in the normal grid.
+- Library search also finds folders by name (every word, in the folder's own name), unless it asks
+  for stars, rejected or unrated. There is no folder index: `folder_search.rs` takes the folders
+  Lumen knows (recent, pinned, those of known files) and looks below the open folder, the pinned
+  and recent ones and Windows' own for at most 1 s, nearest first, and the grid says when it did
+  not get through them all. Network folders are looked through only when one is open. Back from a
+  folder found this way returns to the search, which runs again and is shown as it was left.
 - Move/copy: `M` / `C` menus with the 8 most recent targets, drag and drop onto folder tiles and
   breadcrumb segments (Ctrl copies), drops from Explorer (copy, Shift moves), `Ctrl+X/C/V` through
   the Windows clipboard, and quick folders on `Shift+1`–`9`.
@@ -469,6 +476,7 @@ Fast Windows desktop media viewer with image editing and batch tools.
   it, so it is not mistaken for a photo or video.
 - Leaving the viewer shows the file last open in it: the grid keeps its tile on screen (also when
   the window leaves fullscreen or the small player) with a ring around it, no check mark.
+  Folders too: leaving a folder (Back, Up, a breadcrumb) puts the ring on its tile.
 - `I` in the viewer opens a photo info panel (remembered open/closed): date taken, size and
   megapixels, file size, camera, lens, aperture/shutter/ISO, focal length (and full-frame
   equivalent), flash, GPS with "Show on map" (OpenStreetMap), software. Read from EXIF in Rust.
@@ -883,7 +891,7 @@ Fast Windows desktop media viewer with image editing and batch tools.
   a slightly unsteady hand still marks or unmarks the one file. The release that ends a band
   never opens, marks or enters the tile under the pointer. Esc during the band puts the marks
   back (and the release after it does nothing); the grid scrolls when the pointer nears its top
-  or bottom edge. Folders are passed over, as in every band: marks are for files.
+  or bottom edge. Every band marks folders as well as files.
 - Without Ctrl nothing changed: a click opens (or marks in mark mode), a drag on a tile moves the
   files as a Windows drag, a drag from the space between tiles draws a band that replaces the
   marks.
@@ -963,7 +971,7 @@ Fast Windows desktop media viewer with image editing and batch tools.
 - Explorer parity: `F5` refreshes the folder (grid and viewer), right-click on empty grid space
   gives Paste, New folder, Refresh, Sort by, hidden files, Select all, Show in Explorer, Copy
   folder path and Properties;
-  `Ctrl+A` marks every file. The webview's own keys (reload, print, find) and right-click menu are
+  `Ctrl+A` marks every file and folder. The webview's own keys (reload, print, find) and right-click menu are
   off; text fields keep their menu. `Alt+←` in the viewer returns to the grid. Back and Forward
   (`Alt+←/→`, mouse side buttons) do nothing inside a dialog or a text field.
 - A file or folder opened from Explorer while the editor or a file dialog is open waits ("Close

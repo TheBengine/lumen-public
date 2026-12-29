@@ -20,10 +20,11 @@ use crate::fileops::rename::{self, RenamePreview};
 use crate::fileops::transfer::{self, remove_permanently, Item, Names, CANCELLED};
 use crate::fileops::{self, clipboard, validate_target_dir, ConflictPolicy, FileResult, Transfer};
 use crate::launch;
+use crate::library::folder_search::{self, FolderHits};
 use crate::library::search::{filter_hits, SearchQuery};
 use crate::library::{file_stat, FileMeta, FileStat, PathChange};
 use crate::protocol::AllowList;
-use crate::scan::{self, Entry};
+use crate::scan::{self, Entry, FolderEntry};
 use crate::thumbs::ThumbCache;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,9 @@ const RECENT_TARGETS_MAX: usize = 8;
 const QUICK_FOLDER_SLOTS: usize = 9;
 /// The name a new folder starts with (then "New folder (2)", …), as in Explorer.
 const NEW_FOLDER: &str = "New folder";
+/// How many of the recent folders a folder search looks below.
+const RECENT_ROOTS: usize = 20;
+
 pub const EVENT_FILE_JOB: &str = "file-job";
 pub const EVENT_FILE_DROP: &str = "file-drop";
 pub const EVENT_DRAG_KEYS: &str = "file-drag-keys";
@@ -53,9 +57,13 @@ pub struct TagCount {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SearchResult {
+    pub folders: Vec<FolderEntry>,
     pub files: Vec<Entry>,
     pub capped: bool,
+    /// There may be more folders than the ones listed.
+    pub folders_cut: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -436,7 +444,38 @@ fn search_with(
     for e in &files {
         allow.allow_file(PathBuf::from(&e.path));
     }
-    Ok(SearchResult { files, capped: hits.capped })
+    Ok(SearchResult { folders: Vec::new(), files, capped: hits.capped, folders_cut: false })
+}
+
+/// The folders whose name matches; each one can be renamed, moved and shown with its preview.
+/// Folders have no stars or rejects, so a search on those finds none, nor does one without text.
+/// `open` is the folder the user searches from.
+pub(crate) fn search_folders_impl(
+    allow: &AllowList,
+    db: &Mutex<Db>,
+    query: &SearchQuery,
+    open: Option<String>,
+) -> Result<FolderHits, MediaError> {
+    let words = folder_search::words(&query.text);
+    if words.is_empty() || query.min_stars.is_some_and(|n| n > 0) || query.rejected || query.unrated {
+        return Ok(FolderHits::default());
+    }
+    // The database is let go before the disk is touched.
+    let (known, places) = {
+        let db = lock(db);
+        let mut places: Vec<String> = db.pinned_folders()?.into_iter().map(|p| p.path).collect();
+        places.extend(db.recent_folders(RECENT_ROOTS)?);
+        (db.folder_candidates(&words)?, places)
+    };
+    // A network folder is looked through only when it is the open one: it can take very long.
+    let mut roots: Vec<String> = open.into_iter().collect();
+    roots.extend(places.into_iter().filter(|p| !crate::start_places::is_remote(Path::new(p))));
+    roots.extend(crate::places::known_folders().into_iter().map(|p| p.path));
+    let hits = folder_search::find_folders(known, &roots, &words, folder_search::LOOK_TIME, crate::places::available);
+    for f in &hits.folders {
+        allow.allow_file(PathBuf::from(&f.path));
+    }
+    Ok(hits)
 }
 
 pub(crate) fn move_files_impl(
@@ -857,8 +896,13 @@ pub async fn folder_tags(app: AppHandle, folder: String) -> Result<Vec<TagCount>
 }
 
 #[tauri::command]
-pub async fn search_library(app: AppHandle, query: SearchQuery) -> Result<SearchResult, MediaError> {
-    blocking(&app, move |_, st| search_library_impl(&st.allow, &st.db, &query)).await
+pub async fn search_library(app: AppHandle, query: SearchQuery, folder: Option<String>) -> Result<SearchResult, MediaError> {
+    blocking(&app, move |_, st| {
+        let files = search_library_impl(&st.allow, &st.db, &query)?;
+        let hits = search_folders_impl(&st.allow, &st.db, &query, folder)?;
+        Ok(SearchResult { folders: hits.folders, folders_cut: hits.cut, ..files })
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1850,6 +1894,23 @@ mod tests {
         assert_eq!(search_with(&allow, &db, &SearchQuery::default(), &unlocked).unwrap().files.len(), 1);
         assert_eq!(checked.get(), 2);
         assert_eq!(all_tags_impl(&db).unwrap(), vec![TagCount { name: "Ferie".into(), count: 1 }]);
+    }
+
+    #[test]
+    fn search_finds_folders_by_name_unless_it_asks_for_stars() {
+        let dir = tempfile::tempdir().unwrap();
+        // A name no real folder on the computer has: the user's own are looked through too.
+        let folder = dir.path().join("in").join("lumen-test-q7x");
+        fs::create_dir_all(&folder).unwrap();
+        let (allow, db) = (AllowList::new(), db());
+        let find = |q: SearchQuery| search_folders_impl(&allow, &db, &q, Some(s(dir.path()))).unwrap().folders;
+        let text = || SearchQuery { text: "Q7X lumen".into(), ..Default::default() };
+        let hits = find(text());
+        assert_eq!(hits.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), [s(&folder)]);
+        assert!(allow.is_allowed(&folder), "it can be renamed and gets its preview");
+        assert!(find(SearchQuery { min_stars: Some(3), ..text() }).is_empty());
+        assert!(find(SearchQuery { rejected: true, ..text() }).is_empty());
+        assert!(find(SearchQuery::default()).is_empty());
     }
 
     #[test]

@@ -85,7 +85,7 @@ function Tile({ id, index, entry, isFolder, selected, marked, edited, onActivate
   const label = (
     isFolder
       ? [`Folder ${name}`, cut && "cut"]
-      : [name, edited && "edited, not saved", stars > 0 && `${stars} ${stars === 1 ? "star" : "stars"}`, rejected && "rejected", cut && "cut"]
+      : [name, (entry as Entry).kind === "video" && "video", edited && "edited, not saved", stars > 0 && `${stars} ${stars === 1 ? "star" : "stars"}`, rejected && "rejected", cut && "cut"]
   )
     .filter(Boolean)
     .join(", ");
@@ -140,7 +140,7 @@ function FileArt({ entry, info, sharp, onMessage }: { entry: Entry; info: MediaI
   const badge = text && <span className="tile-badge">{text}</span>;
   if (entry.kind === "audio") return <ShellArt entry={entry} icon={<AudioIcon />}>{badge}</ShellArt>;
   return (
-    <ShellArt entry={entry} icon={<PlayIcon />} overlay={<PlayIcon />} scrub={<HoverScrub entry={entry} durationMs={ms} />}>
+    <ShellArt entry={entry} mark={<PlayIcon />} scrub={<HoverScrub entry={entry} durationMs={ms} />}>
       {badge}
     </ShellArt>
   );
@@ -148,20 +148,22 @@ function FileArt({ entry, info, sharp, onMessage }: { entry: Entry; info: MediaI
 
 /**
  * Video and audio: Windows' own thumbnail (a frame or an album cover) once it is ready. Files
- * without one keep the plain icon — a missing cover is normal, not an error.
+ * without one keep the plain icon — a missing cover is normal, not an error. A video has its play
+ * mark either way, so it never looks like a photo.
  */
 function ShellArt({
   entry,
   icon,
-  overlay,
+  mark,
   scrub,
   children,
 }: {
   entry: Entry;
-  icon: React.ReactNode;
-  /** Small marker drawn over the picture (e.g. a play glyph), not over the plain icon. */
-  overlay?: React.ReactNode;
-  /** A layer between the picture (or icon) and the markers: a video's hover preview. */
+  /** Stands in for the picture while there is none. */
+  icon?: React.ReactNode;
+  /** The play mark of a video, over the picture and also without one. */
+  mark?: React.ReactNode;
+  /** A layer between the picture (or icon) and the marks: a video's hover preview. */
   scrub?: React.ReactNode;
   children?: React.ReactNode;
 }) {
@@ -172,30 +174,25 @@ function ShellArt({
   return (
     <div className={picture ? "tile-art" : "tile-art tile-icon"}>
       {picture ? (
-        <>
-          <img
-            src={urlOf(entry)}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            onError={() => {
-              console.error("thumbnail failed to load", entry.path);
-              setFailed(ready);
-            }}
-          />
-          {scrub}
-          {overlay && (
-            <span className="tile-play" aria-hidden="true">
-              {overlay}
-            </span>
-          )}
-        </>
+        <img
+          src={urlOf(entry)}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={() => {
+            console.error("thumbnail failed to load", entry.path);
+            setFailed(ready);
+          }}
+        />
       ) : (
-        <>
-          {icon}
-          {scrub}
-        </>
+        icon
+      )}
+      {scrub}
+      {mark && (
+        <span className="tile-play" aria-hidden="true">
+          {mark}
+        </span>
       )}
       {children}
     </div>

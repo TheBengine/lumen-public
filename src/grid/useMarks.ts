@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Entry } from "../lib/types";
+import type { Entry, FolderEntry } from "../lib/types";
 import { bandMarks } from "./band";
 import { all, clear, extendTo, moved as movedMarks, range, toggle, type Marks } from "./marks";
 
@@ -14,17 +14,17 @@ export interface BandBase {
   markMode: boolean;
 }
 
-/** Mark mode state for the grid. Any file kind can be marked. Marks reset when `folder` changes. */
-export function useMarks(folder: string | null, files: Entry[]) {
+/** Mark mode state for the grid. Folders and any file kind can be marked. Marks reset when `folder` changes. */
+export function useMarks(folder: string | null, items: { folders: FolderEntry[]; files: Entry[] }) {
   const [markMode, setMarkMode] = useState(false);
   const markModeRef = useRef(markMode);
   markModeRef.current = markMode;
   const [marks, setMarksState] = useState<Marks>(clear);
   const marksRef = useRef(marks); // synchronous source of truth; state mirrors it for rendering
-  // One array per file list (not per render): the list order for ranges and the target set.
-  const paths = useMemo(() => files.map((f) => f.path), [files]);
-  const filePaths = useRef<string[]>(paths);
-  filePaths.current = paths;
+  // One array per list (not per render): the grid's order (folders first) for ranges and the target set.
+  const paths = useMemo(() => [...items.folders, ...items.files].map((f) => f.path), [items]);
+  const listed = useRef<string[]>(paths);
+  listed.current = paths;
 
   const apply = useCallback((m: Marks) => {
     marksRef.current = m;
@@ -43,24 +43,24 @@ export function useMarks(folder: string | null, files: Entry[]) {
     (path: string, mods: MarkMods) => {
       setMarkMode(true);
       const m = marksRef.current;
-      apply(mods.shift ? range(m, filePaths.current, path) : toggle(m, path));
+      apply(mods.shift ? range(m, listed.current, path) : toggle(m, path));
     },
     [apply],
   );
   const markAll = useCallback(() => {
     setMarkMode(true);
-    apply(all(filePaths.current));
+    apply(all(listed.current));
   }, [apply]);
   /**
-   * Shift + arrow keys: marks exactly the files from the anchor (where the range started, else
+   * Shift + arrow keys: marks exactly the tiles from the anchor (where the range started, else
    * `from`, the selection before the key) to `to`.
    */
   const extend = useCallback(
     (from: string, to: string) => {
       setMarkMode(true);
       const m = marksRef.current;
-      const anchor = m.anchor !== null && filePaths.current.includes(m.anchor) ? m.anchor : from;
-      apply(extendTo(filePaths.current, anchor, to));
+      const anchor = m.anchor !== null && listed.current.includes(m.anchor) ? m.anchor : from;
+      apply(extendTo(listed.current, anchor, to));
     },
     [apply],
   );
@@ -88,5 +88,5 @@ export function useMarks(folder: string | null, files: Entry[]) {
     [apply],
   );
 
-  return { markMode, marks, mark, markAll, extend, moved, toggleMode, clearMarks, reset, setMarkMode, filePaths, paths, bandStart, band, bandCancel };
+  return { markMode, marks, mark, markAll, extend, moved, toggleMode, clearMarks, reset, setMarkMode, paths, bandStart, band, bandCancel };
 }

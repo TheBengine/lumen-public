@@ -37,16 +37,11 @@ describe("marks", () => {
 });
 
 describe("clickAction", () => {
-  it("outside mark mode a click opens anything; Ctrl+click marks a file", () => {
-    expect(clickAction("file", false, false)).toBe("open");
-    expect(clickAction("folder", false, false)).toBe("open");
-    expect(clickAction("file", false, true)).toBe("mark");
-    expect(clickAction("folder", false, true)).toBe("open");
-  });
-  it("in mark mode every file kind is marked and folders are ignored", () => {
-    expect(clickAction("file", true, false)).toBe("mark");
-    expect(clickAction("folder", true, false)).toBe("none");
-    expect(clickAction("folder", true, true)).toBe("none");
+  it("a click opens; with Ctrl or in mark mode it marks", () => {
+    expect(clickAction(false, false)).toBe("open");
+    expect(clickAction(false, true)).toBe("mark");
+    expect(clickAction(true, false)).toBe("mark");
+    expect(clickAction(true, true)).toBe("mark");
   });
 });
 

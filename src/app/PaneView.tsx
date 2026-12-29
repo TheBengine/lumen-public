@@ -139,7 +139,7 @@ export default function PaneView(p: Props) {
         />
       )}
       {markControls.markMode && (
-        <MarkBar label={markedText(pane.markedVisible.length, pane.markedBytes)} editCount={pane.markedImages.length} onEdit={p.onEditMarked} onCancel={cancelMarks} />
+        <MarkBar label={markedText(pane.markedVisible.length, pane.markedBytes, pane.markedFolders)} editCount={pane.markedImages.length} onEdit={p.onEditMarked} onCancel={cancelMarks} />
       )}
     </section>
   );

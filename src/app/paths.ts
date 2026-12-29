@@ -38,3 +38,5 @@ export function childOf(folder: string): (normPath: string) => boolean {
   return (p) => p.startsWith(prefix) && p.indexOf("\\", prefix.length) < 0;
 }
 export const samePath = (a: string, b: string) => norm(a) === norm(b);
+/** Whether `path` lies somewhere below `folder`. */
+export const isBelow = (path: string, folder: string) => norm(path).startsWith(norm(folder) + "\\");

@@ -83,26 +83,24 @@ export function fileKeyAction(e: KeyLike, target: TargetLike | null): FileAction
 }
 
 /**
- * The files (and folders) an action applies to. Fullscreen: the shown file. A right-clicked tile
- * (`contextPath`, a file or a folder) acts alone unless it is one of the marks in mark mode. Mark
- * mode: the marked files that are visible, in grid order. Otherwise the selected tile, if it is a
- * visible file, or a visible folder when `visibleFolders` is given.
+ * The files and folders an action applies to. Fullscreen: the shown file. A right-clicked tile
+ * (`contextPath`) acts alone unless it is one of the marks in mark mode. Mark mode: the marked
+ * ones that are visible, in grid order. Otherwise the selected tile, if it is visible.
  */
 export function targetSet(
   markMode: boolean,
   marks: Marks,
-  visibleFiles: string[],
+  visible: string[],
   selectedPath: string | null | undefined,
   viewerPath?: string,
   contextPath?: string,
-  visibleFolders: string[] = [],
 ): string[] {
   if (viewerPath !== undefined) return [viewerPath];
   const inMarks = markMode && contextPath !== undefined && marks.set.has(contextPath);
   if (contextPath !== undefined && !inMarks) return [contextPath];
-  if (markMode) return visibleMarked(marks, visibleFiles);
+  if (markMode) return visibleMarked(marks, visible);
   if (!selectedPath) return [];
-  const sel = visibleFiles.find((p) => samePath(p, selectedPath)) ?? visibleFolders.find((p) => samePath(p, selectedPath));
+  const sel = visible.find((p) => samePath(p, selectedPath));
   return sel !== undefined ? [sel] : [];
 }
 

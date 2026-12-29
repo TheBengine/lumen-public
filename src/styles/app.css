@@ -1016,37 +1016,54 @@ select {
 .tile.video.selected .tile-badge {
   bottom: 30px;
 }
-/* Play marker over a video's thumbnail, mirroring the duration badge on the other side. */
+/* What tells a video from a photo: a play mark in the middle of the picture. Its light rim keeps it
+   visible on dark frames, its dark fill on light ones. */
+.tile.video .tile-art {
+  container-type: inline-size;
+}
 .tile-play {
   position: absolute;
-  left: 6px;
-  bottom: 6px;
-  display: flex;
-  padding: 3px;
-  border-radius: var(--radius);
-  background: var(--bg);
+  top: 50%;
+  left: 50%;
+  width: clamp(32px, 26%, 64px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--text);
+  border-radius: 50%;
+  background: rgb(14 14 15 / 0.72);
   color: var(--text);
 }
 .tile-play .icon-svg {
-  width: 12px;
-  height: 12px;
+  width: 56%;
+  height: 56%;
+  fill: currentColor;
 }
-.tile.video:hover .tile-play,
-.tile.video.selected .tile-play {
-  bottom: 30px;
+/* On a small tile the middle belongs to the duration badge: the mark takes the corner above it. */
+@container (max-width: 129px) {
+  .tile-play {
+    top: 6px;
+    left: 6px;
+    width: 24px;
+    transform: none;
+  }
+}
+/* Out of the way while the hover preview shows a frame or its "Loading…". */
+.tile-scrub:not(:empty) ~ .tile-play {
+  visibility: hidden;
 }
 /* Scrubbing a video by moving the pointer across its tile (grid/HoverScrub.tsx): one frame of the
-   sheet Rust made, over the poster and under the play marker and duration badge. The layer never
+   sheet Rust made, over the poster and under the duration badge; the play mark steps aside. The layer never
    takes the pointer, so clicks, marks and drags stay the tile's. */
 .tile-scrub {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
-/* The poster (or the plain icon) is out of the way while a frame shows: a rejected tile's dimmed
-   frame would otherwise let it through. */
-.tile-art:has(> .tile-scrub.on) > img,
-.tile-art:has(> .tile-scrub.on) > .icon-svg {
+/* The poster is out of the way while a frame shows: a rejected tile's dimmed frame would otherwise
+   let it through. */
+.tile-art:has(> .tile-scrub.on) > img {
   visibility: hidden;
 }
 .tile-scrub-frame {
@@ -1123,15 +1140,11 @@ select {
   color: var(--danger);
   letter-spacing: 0;
 }
-/* Beside the play marker (12px icon + 3px padding each side + 6px inset + gap). */
-.tile.video .tile-rating {
-  left: 36px;
-}
 .tile:hover .tile-rating,
 .tile.selected .tile-rating {
   bottom: 30px;
 }
-/* Dim the picture or icon, not the play marker or duration badge (they sit on --bg and stay readable). */
+/* Dim the picture or icon, not the play mark or duration badge (they stay readable). */
 .tile.rejected .tile-art > :not(.tile-play):not(.tile-badge) {
   opacity: 0.45;
 }
@@ -2729,7 +2742,6 @@ kbd {
 /* Names always show under video and sound tiles: their markers sit above the name. */
 .tile.video .tile-badge,
 .tile.audio .tile-badge,
-.tile.video .tile-play,
 .tile.video .tile-rating,
 .tile.audio .tile-rating,
 .grid-scroll.names .tile-rating {
