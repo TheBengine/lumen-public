@@ -1,10 +1,12 @@
-//! Thumbnail disk cache, prioritized worker queue and event batching. No Tauri dependency.
+//! Thumbnail disk cache (encrypted, see `sealed`), prioritized worker queue and event batching.
+//! No Tauri dependency.
 
 use crate::cloud;
 use crate::disk::{self, Urgency};
 use crate::decode::{decode_thumbnail, encode_jpeg};
 use crate::error::MediaError;
 use crate::scan::{classify, MediaKind};
+use crate::sealed;
 use crate::shell_thumb::{cached_shell_thumbnail, shell_thumbnail};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -108,7 +110,8 @@ pub enum ThumbEvent {
 }
 
 enum Store {
-    Disk(PathBuf),
+    /// Encrypted files in this folder.
+    Disk(PathBuf, sealed::Key),
     Memory(Mutex<HashMap<String, Vec<u8>>>),
 }
 
@@ -130,10 +133,11 @@ pub struct ThumbCache {
 }
 
 impl ThumbCache {
-    /// Falls back to memory-only if `dir` cannot be created.
+    /// Falls back to memory-only if `dir` cannot be created or has no key to encrypt with: a
+    /// picture is never written readable.
     pub fn new(dir: PathBuf) -> ThumbCache {
-        let store = match fs::create_dir_all(&dir) {
-            Ok(()) => Store::Disk(dir),
+        let store = match fs::create_dir_all(&dir).and_then(|()| sealed::Key::of_folder(&dir)) {
+            Ok(key) => Store::Disk(dir, key),
             Err(e) => {
                 eprintln!(
                     "lumen: thumbnail cache dir {} unavailable ({e}); using memory-only cache",
@@ -156,13 +160,13 @@ impl ThumbCache {
     }
 
     fn file_for(dir: &Path, key: &str) -> PathBuf {
-        dir.join(format!("{key}.jpg"))
+        dir.join(format!("{key}.{}", sealed::EXT))
     }
 
     /// Whether the index entry `entry` (a key, or a negative marker key) exists.
     fn has_entry(&self, entry: &str, file: impl FnOnce(&Path) -> PathBuf) -> bool {
         match &self.store {
-            Store::Disk(dir) => {
+            Store::Disk(dir, _) => {
                 {
                     let idx = lock(&self.index);
                     if idx.keys.contains(entry) {
@@ -214,15 +218,15 @@ impl ThumbCache {
 
     pub(crate) fn get_key(&self, key: &str) -> Option<Vec<u8>> {
         match &self.store {
-            Store::Disk(dir) => {
+            Store::Disk(dir, secret) => {
                 if !self.has_key(key) {
                     return None;
                 }
                 let f = Self::file_for(dir, key);
-                let bytes = match fs::read(&f) {
+                let bytes = match fs::read(&f).and_then(|b| secret.open(&b)) {
                     Ok(b) => b,
                     Err(e) => {
-                        // Deleted behind our back (by hand, or by another Lumen's prune).
+                        // Deleted behind our back (by hand, or by another Lumen's prune), or damaged.
                         eprintln!("lumen: cached thumbnail {} unreadable: {e}", f.display());
                         lock(&self.index).keys.remove(key);
                         return None;
@@ -256,8 +260,8 @@ impl ThumbCache {
 
     pub(crate) fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), MediaError> {
         match &self.store {
-            Store::Disk(dir) => {
-                Self::write_atomic(dir, &format!("{key}.jpg"), &bytes)?;
+            Store::Disk(dir, secret) => {
+                Self::write_atomic(dir, &format!("{key}.{}", sealed::EXT), &secret.seal(&bytes)?)?;
                 lock(&self.index).keys.insert(key.to_string());
                 lock(&self.touched).insert(key.to_string());
                 Ok(())
@@ -293,7 +297,7 @@ impl ThumbCache {
         }
         let (from, to) = (from.to_string(), to.to_string());
         match &self.store {
-            Store::Disk(dir) => {
+            Store::Disk(dir, _) => {
                 let (a, b) = (Self::file_for(dir, &from), Self::file_for(dir, &to));
                 if keep {
                     fs::copy(&a, &b)?;
@@ -351,7 +355,7 @@ impl ThumbCache {
     fn put_negative(&self, key: &str) -> Result<(), MediaError> {
         let entry = negative_key(key);
         match &self.store {
-            Store::Disk(dir) => {
+            Store::Disk(dir, _) => {
                 Self::write_atomic(dir, &entry, &[])?;
                 lock(&self.index).keys.insert(entry);
                 Ok(())
@@ -422,10 +426,11 @@ impl ThumbCache {
     }
 
     /// Deletes least recently accessed thumbnails until the total is at most `max_bytes`, drops
-    /// old "no pictures" markers, and loads the key index from what is left. No-op in memory-only
-    /// mode.
+    /// old "no pictures" markers, and loads the key index from what is left. Pictures an older
+    /// Lumen left readable are encrypted first. No-op in memory-only mode.
     pub fn prune(&self, max_bytes: u64) {
-        let Store::Disk(dir) = &self.store else { return };
+        let Store::Disk(dir, secret) = &self.store else { return };
+        seal_readable(dir, secret);
         let rd = match fs::read_dir(dir) {
             Ok(rd) => rd,
             Err(e) => {
@@ -440,7 +445,7 @@ impl ThumbCache {
             let name = entry.file_name().to_string_lossy().into_owned();
             let Ok(md) = entry.metadata() else { continue };
             let modified = md.modified().unwrap_or(UNIX_EPOCH);
-            if let Some(key) = name.strip_suffix(".jpg") {
+            if let Some(key) = name.strip_suffix(sealed::EXT).and_then(|n| n.strip_suffix('.')) {
                 files.push((modified, md.len(), entry.path(), key.to_string()));
             } else if name.ends_with(".none") {
                 if now.duration_since(modified).unwrap_or_default() > NEGATIVE_MAX_AGE {
@@ -472,6 +477,40 @@ impl ThumbCache {
         idx.keys.extend(kept);
         idx.keys.extend(negatives);
         idx.loaded = true;
+    }
+}
+
+/// Replaces the readable pictures (`<key>.jpg`) an older Lumen kept in `dir` with encrypted ones
+/// that keep their access time, and removes what its interrupted writes left. A picture that can't
+/// be encrypted is removed all the same: it only has to be made again.
+fn seal_readable(dir: &Path, secret: &sealed::Key) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let mut gone = 0;
+    for entry in rd.flatten() {
+        let (path, name) = (entry.path(), entry.file_name().to_string_lossy().into_owned());
+        if let Some(key) = name.strip_suffix(".jpg") {
+            let dest = ThumbCache::file_for(dir, key);
+            if !dest.exists() {
+                let sealed = || -> Result<(), MediaError> {
+                    let used = entry.metadata()?.modified()?;
+                    ThumbCache::write_atomic(dir, &format!("{key}.{}", sealed::EXT), &secret.seal(&fs::read(&path)?)?)?;
+                    fs::OpenOptions::new().write(true).open(&dest)?.set_modified(used)?;
+                    Ok(())
+                };
+                if let Err(e) = sealed() {
+                    eprintln!("lumen: could not encrypt {}: {e}", path.display());
+                }
+            }
+        } else if !(name.contains(".jpg.") && name.ends_with(".tmp")) {
+            continue;
+        }
+        match fs::remove_file(&path) {
+            Ok(()) => gone += 1,
+            Err(e) => eprintln!("lumen: could not remove the readable picture {}: {e}", path.display()),
+        }
+    }
+    if gone > 0 {
+        eprintln!("lumen: {gone} readable picture(s) in {} are encrypted now", dir.display());
     }
 }
 
@@ -1900,7 +1939,7 @@ mod tests {
         let tdir = dir.path().join("thumbs");
         let cache = ThumbCache::new(tdir.clone());
         for (i, n) in ["a", "b", "c"].iter().enumerate() {
-            let f = tdir.join(format!("{n}.jpg"));
+            let f = tdir.join(format!("{n}.sealed"));
             std::fs::write(&f, vec![0u8; 1000]).unwrap();
             age(&f, 100 - i as u64 * 10);
         }
@@ -1908,14 +1947,46 @@ mod tests {
         std::fs::write(&old_marker, b"").unwrap();
         age(&old_marker, 40 * 24 * 3600);
         cache.prune(2000);
-        assert!(!tdir.join("a.jpg").exists());
-        assert!(tdir.join("b.jpg").exists());
-        assert!(tdir.join("c.jpg").exists());
+        assert!(!tdir.join("a.sealed").exists());
+        assert!(tdir.join("b.sealed").exists());
+        assert!(tdir.join("c.sealed").exists());
         assert!(!old_marker.exists());
         // The index answers without touching the disk now: a file added behind its back is not seen.
         assert!(cache.has_key("b") && !cache.has_key("a"));
-        std::fs::write(tdir.join("e.jpg"), b"x").unwrap();
+        std::fs::write(tdir.join("e.sealed"), b"x").unwrap();
         assert!(!cache.has_key("e"));
+    }
+
+    #[test]
+    fn nothing_readable_is_kept_and_old_readable_pictures_are_encrypted() {
+        let dir = tempfile::tempdir().unwrap();
+        let tdir = dir.path().join("thumbs");
+        fs::create_dir(&tdir).unwrap();
+        let jpeg = |n: u8| [&[0xFF, 0xD8, 0xFF, 0xE0][..], &[n; 500]].concat();
+        // What an older Lumen left: two pictures and the rest of an interrupted write.
+        fs::write(tdir.join("old.jpg"), jpeg(1)).unwrap();
+        age(&tdir.join("old.jpg"), 5000);
+        fs::write(tdir.join("newer.jpg"), jpeg(2)).unwrap();
+        fs::write(tdir.join("x.jpg.ThreadId(7).tmp"), jpeg(3)).unwrap();
+        let cache = ThumbCache::new(tdir.clone());
+        cache.put("made", jpeg(4)).unwrap();
+        // Made again before the old one was reached: the new one stays.
+        cache.put("newer", jpeg(5)).unwrap();
+        let used = fs::metadata(tdir.join("old.jpg")).unwrap().modified().unwrap();
+        cache.prune(u64::MAX);
+        assert_eq!(fs::metadata(tdir.join("old.sealed")).unwrap().modified().unwrap(), used, "the order of use is kept");
+        for (key, n) in [("old", 1), ("newer", 5), ("made", 4)] {
+            assert_eq!(cache.get_key(key), Some(jpeg(n)), "{key}");
+        }
+        for f in fs::read_dir(&tdir).unwrap().flatten() {
+            let name = f.file_name().to_string_lossy().into_owned();
+            assert!(name.ends_with(".sealed") || name == sealed::KEY_FILE, "{name}");
+            assert!(!fs::read(f.path()).unwrap().windows(3).any(|w| w == [0xFF, 0xD8, 0xFF]) , "{name} is readable");
+        }
+        // A damaged file is a miss, not an error.
+        fs::write(tdir.join("made.sealed"), b"junk").unwrap();
+        assert_eq!(cache.get_key("made"), None);
+        assert!(!cache.has_key("made"));
     }
 
     #[test]
@@ -1923,8 +1994,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let tdir = dir.path().join("thumbs");
         let cache = ThumbCache::new(tdir.clone());
-        let f = tdir.join("k.jpg");
-        std::fs::write(&f, b"jpeg").unwrap();
+        let f = tdir.join("k.sealed");
+        cache.put("k", b"jpeg".to_vec()).unwrap();
+        lock(&cache.touched).clear();
         age(&f, 1000);
         let before = fs::metadata(&f).unwrap().modified().unwrap();
         assert_eq!(cache.get_key("k").unwrap(), b"jpeg");

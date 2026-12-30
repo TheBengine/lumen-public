@@ -45,6 +45,7 @@ pub mod protocol;
 pub mod psd;
 pub mod raw_preview;
 pub mod scan;
+pub mod sealed;
 pub mod settings;
 pub mod shell_thumb;
 pub mod sound_cache;

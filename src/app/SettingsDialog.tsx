@@ -39,8 +39,8 @@ const SECTIONS: { id: Section; label: string }[] = [
 ];
 
 const CACHES: { kind: CacheKind; label: string; cap: string }[] = [
-  { kind: "thumbs", label: "Thumbnails", cap: "up to 1 GB" },
-  { kind: "videoPreviews", label: "Video previews", cap: "up to 256 MB" },
+  { kind: "thumbs", label: "Thumbnails", cap: "encrypted, up to 1 GB" },
+  { kind: "videoPreviews", label: "Video previews", cap: "encrypted, up to 256 MB" },
   { kind: "videos", label: "Converted videos", cap: "up to 8 GB" },
   { kind: "sounds", label: "Sound copies", cap: "up to 4 GB" },
   { kind: "soundTracks", label: "Film sound tracks", cap: "up to 8 GB" },

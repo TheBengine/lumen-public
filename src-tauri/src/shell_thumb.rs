@@ -9,13 +9,15 @@ use image::RgbaImage;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::SIZE;
+use windows::Win32::Foundation::{E_FAIL, SIZE};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HGDIOBJ,
 };
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_INCACHEONLY, SIIGBF_THUMBNAILONLY,
+    IShellItem, IShellItemImageFactory, IThumbnailCache, LocalThumbnailCache, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_INCACHEONLY, SIIGBF_THUMBNAILONLY,
+    WTS_EXTRACT, WTS_EXTRACTDONOTCACHE,
 };
 
 const HR_FILE_NOT_FOUND: i32 = 0x80070002u32 as i32;
@@ -26,8 +28,27 @@ const HR_ACCESS_DENIED: i32 = 0x80070005u32 as i32;
 ///
 /// Only real thumbnails are returned (never the file-type icon); a file without one, such as an
 /// audio file with no embedded cover, fails with `Unsupported` so the grid keeps its icon.
+///
+/// Windows is asked not to keep a picture it makes for this in its own (readable) thumbnail store;
+/// one it already has there is used.
 pub fn shell_thumbnail(path: &Path, edge: u32) -> Result<RgbaImage, MediaError> {
-    ask_shell(path, edge, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)
+    ensure_com();
+    let item: IShellItem = shell_item(path)?;
+    let mut shared = None;
+    let hbm = unsafe {
+        CoCreateInstance::<_, IThumbnailCache>(&LocalThumbnailCache, None, CLSCTX_INPROC_SERVER)
+            .and_then(|cache| cache.GetThumbnail(&item, edge, WTS_EXTRACT | WTS_EXTRACTDONOTCACHE, Some(&mut shared), None, None))
+            .and_then(|()| shared.ok_or_else(|| windows::core::Error::from(E_FAIL)))
+            .and_then(|bitmap| bitmap.Detach())
+    }
+    .map_err(|e| map_error(e, path))?;
+    let bitmap = OwnedBitmap(hbm);
+    shrink_to_fit(bitmap_to_rgba(bitmap.0)?, edge, FilterType::Bilinear)
+}
+
+fn shell_item<T: windows::core::Interface>(path: &Path) -> Result<T, MediaError> {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None) }.map_err(|e| map_error(e, path))
 }
 
 /// The thumbnail Windows already keeps for `path` in its own cache. The file itself is never
@@ -38,9 +59,7 @@ pub fn cached_shell_thumbnail(path: &Path, edge: u32) -> Result<RgbaImage, Media
 
 fn ask_shell(path: &Path, edge: u32, flags: SIIGBF) -> Result<RgbaImage, MediaError> {
     ensure_com();
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
-    let factory: IShellItemImageFactory =
-        unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None) }.map_err(|e| map_error(e, path))?;
+    let factory: IShellItemImageFactory = shell_item(path)?;
     let side = edge.min(i32::MAX as u32) as i32;
     let hbm = unsafe { factory.GetImage(SIZE { cx: side, cy: side }, flags) }
         .map_err(|e| map_error(e, path))?;
@@ -167,7 +186,11 @@ mod tests {
         let path = dir.path().join("photo.png");
         image::RgbaImage::from_fn(1200, 900, |x, y| image::Rgba([(x % 256) as u8, (y % 256) as u8, 90, 255])).save(&path).unwrap();
         assert!(matches!(cached_shell_thumbnail(&path, 480), Err(MediaError::Unsupported(_))), "nothing is made for the asking");
-        shell_thumbnail(&path, 480).unwrap();
+        // Lumen's own asking leaves nothing behind in Windows' store.
+        assert!(shell_thumbnail(&path, 480).unwrap().width() >= 256);
+        assert!(matches!(cached_shell_thumbnail(&path, 480), Err(MediaError::Unsupported(_))), "Windows kept the picture");
+        // What Explorer does.
+        ask_shell(&path, 480, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK).unwrap();
         assert!(cached_shell_thumbnail(&path, 480).unwrap().width() >= 256);
     }
 

@@ -72,7 +72,8 @@ impl CacheKind {
     }
     fn exts(self) -> &'static [&'static str] {
         match self {
-            CacheKind::Thumbs | CacheKind::VideoPreviews => &["jpg"],
+            // `jpg`: readable ones an older Lumen left, until they are encrypted.
+            CacheKind::Thumbs | CacheKind::VideoPreviews => &[crate::sealed::EXT, "jpg"],
             CacheKind::Videos => &["mp4"],
             CacheKind::Sounds => &["flac"],
             CacheKind::SoundTracks => &crate::sound_cache::EXTS,
@@ -249,7 +250,7 @@ mod tests {
         let d = dir.path();
         fs::create_dir_all(d.join("thumbs")).unwrap();
         fs::create_dir_all(d.join("video")).unwrap();
-        fs::write(d.join("thumbs").join("a.jpg"), vec![0; 100]).unwrap();
+        fs::write(d.join("thumbs").join("a.sealed"), vec![0; 100]).unwrap();
         fs::write(d.join("thumbs").join("b.jpg"), vec![0; 50]).unwrap();
         fs::write(d.join("thumbs").join("notes.txt"), vec![0; 999]).unwrap();
         fs::write(d.join("video").join("x.mp4"), vec![0; 1000]).unwrap();
@@ -259,7 +260,7 @@ mod tests {
         fs::write(d.join("sound").join("b-s2v1.webm"), vec![0; 7]).unwrap();
         fs::write(d.join("sound").join("c-s1v1.2-0.part.webm"), vec![0; 3]).unwrap();
         fs::create_dir_all(d.join("hover")).unwrap();
-        fs::write(d.join("hover").join("0123456789abcdefs1.jpg"), vec![0; 40]).unwrap();
+        fs::write(d.join("hover").join("0123456789abcdefs1.sealed"), vec![0; 40]).unwrap();
         assert_eq!(cache_usage_impl(d).unwrap(), CacheUsage { thumbs: 150, videos: 1000, sounds: 0, sound_tracks: 12, video_previews: 40, map: 0 });
         assert_eq!(clear_cache_impl(d, CacheKind::Videos).unwrap(), 1000);
         assert!(d.join("video").join("y.part.mp4").exists(), "a running conversion keeps its file");

@@ -879,6 +879,11 @@ Fast Windows desktop media viewer with image editing and batch tools.
   or the open folder is listed again (F5, a rescan, a new subfolder), and a folder the user has already left never queues its background work. Large tiles on
   high-DPI screens (tile × devicePixelRatio > 480) load a 1024 px thumbnail made on request
   (never in the background, two at a time); the 480 px one stays up until it has loaded.
+- Saved thumbnails and video hover previews are encrypted (sealed.rs: AES-256-GCM from Windows, a key
+  per folder protected by DPAPI for the signed-in user). Without a key they stay in memory; they are
+  never written readable. Readable ones from before are encrypted at the first start. Windows is
+  asked not to keep the pictures it makes for Lumen in its own thumbnail store. Kept rather than
+  dropped because opening one costs a fraction of making it again.
 - Sorting and filtering are separate steps (typing filters, never re-sorts); the backend lists
   in natural name order. Moving all ordering into Rust is still open.
 

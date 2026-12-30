@@ -543,9 +543,9 @@ mod tests {
         // Another version of the file has no strip yet.
         assert_eq!(strips.get(&video, size + 1, modified_ms), None);
         // On disk next to the thumbnails, under the version's key.
-        assert!(dir.path().join("hover").join(format!("{}.jpg", strip_key(&video, size, modified_ms))).is_file());
+        assert!(dir.path().join("hover").join(format!("{}.sealed", strip_key(&video, size, modified_ms))).is_file());
         // A strip cleared in Settings is made again.
-        std::fs::remove_file(dir.path().join("hover").join(format!("{}.jpg", strip_key(&video, size, modified_ms)))).unwrap();
+        std::fs::remove_file(dir.path().join("hover").join(format!("{}.sealed", strip_key(&video, size, modified_ms)))).unwrap();
         assert_eq!(strips.strip_with(&video, 3, &render), reply);
         assert_eq!(made.load(Ordering::SeqCst), 2);
     }
